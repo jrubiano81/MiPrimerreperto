@@ -2,7 +2,8 @@ import { useState } from 'react'
 import { skuDe } from '../../domain/sku'
 import type { Curva, LineaIngreso, Talla } from '../../domain/types'
 import { fecha as fmtFecha, hoy, num } from '../format'
-import { BODEGAS, nombreBodega, NumInput, PieGuardar, type Borrador, type Ctx, type Resultado } from './comun'
+import { NumInput, PieGuardar } from './comun'
+import { BODEGAS, nombreBodega, type Borrador, type Ctx, type Resultado } from './textos'
 import { estadoLote, nombreTono } from './estado'
 import s from './flujo.module.css'
 
@@ -72,7 +73,7 @@ export default function FormIngreso(props: { ctx: Ctx; onGuardado: (r: Resultado
 
       {tonos.map((k) => (
         <div className="panel" key={k}>
-          <h3 style={{ margin: '0 0 8px' }}>{nombreTono(m, k)} <span className="muted">({k})</span></h3>
+          <h3 style={{ margin: '0 0 8px' }}>{nombreTono(m, k)}{k && <span className="muted"> ({k})</span>}</h3>
           <div className="scroll">
             <table>
               <thead><tr><th>SKU</th><th className="n">1ra</th><th className="n">2da</th></tr></thead>

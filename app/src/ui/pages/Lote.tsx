@@ -7,7 +7,7 @@ import { puedeReasignarSatelite } from '../../domain/validaciones'
 import type { AvanceProceso, Base, BalanceLote, OrdenCorte, Proceso, Talla } from '../../domain/types'
 import { fecha, hoy, NOMBRE_BASE, NOMBRE_PROCESO, num } from '../format'
 import { useDatos, useUsuario, type Datos } from '../hooks'
-import { agrupar, MOTIVOS, nombreBodega } from '../flujo/comun'
+import { agrupar, MOTIVOS, nombreBodega } from '../flujo/textos'
 import {
   balanceSeguro, CHIP_ESTADO, clave, curvaTexto, estadoLote, etiquetaClave, linkWhatsApp, NOMBRE_ESTADO,
   nombreTercero, nombreTono, sumaCurva, sumaMapa, tallasDe, type EstadoLote,

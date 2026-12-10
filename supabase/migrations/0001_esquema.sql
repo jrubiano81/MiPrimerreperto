@@ -10,7 +10,7 @@
 --  * El prefijo de un satélite que ya tiene órdenes no se puede cambiar (los códigos impresos quedarían mal).
 -- =====================================================================================
 
-create extension if not exists pgcrypto;
+-- gen_random_uuid() viene incluido en Postgres 13+ (no hace falta extensión).
 
 -- ---------- Maestros ----------
 

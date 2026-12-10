@@ -1,7 +1,8 @@
 import { useState } from 'react'
 import type { Curva, LineaCalidad, MotivoRechazo } from '../../domain/types'
 import { fecha as fmtFecha, hoy, num } from '../format'
-import { MOTIVOS, NumInput, PieGuardar, type Borrador, type Ctx, type Resultado } from './comun'
+import { NumInput, PieGuardar } from './comun'
+import { MOTIVOS, type Borrador, type Ctx, type Resultado } from './textos'
 import { estadoLote, nombreTercero, nombreTono, sumaMapa } from './estado'
 import s from './flujo.module.css'
 
@@ -82,7 +83,7 @@ export default function FormCalidad(props: { ctx: Ctx; onGuardado: (r: Resultado
 
       {tonos.map((k) => (
         <div className="panel" key={k}>
-          <h3 style={{ margin: '0 0 8px' }}>{nombreTono(m, k)} <span className="muted">({k})</span></h3>
+          <h3 style={{ margin: '0 0 8px' }}>{nombreTono(m, k)}{k && <span className="muted"> ({k})</span>}</h3>
           <div className="scroll">
             <table>
               <thead>

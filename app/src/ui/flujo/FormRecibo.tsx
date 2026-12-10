@@ -1,7 +1,8 @@
 import { useState } from 'react'
 import type { LineaRemision, Proceso } from '../../domain/types'
 import { fecha as fmtFecha, hoy, NOMBRE_PROCESO, num } from '../format'
-import { NumInput, PieGuardar, type Borrador, type Ctx, type Resultado } from './comun'
+import { NumInput, PieGuardar } from './comun'
+import type { Borrador, Ctx, Resultado } from './textos'
 import { deClave, estadoLote, etiquetaClave, nombreTercero, sumaMapa, type Mapa } from './estado'
 import s from './flujo.module.css'
 
@@ -81,7 +82,9 @@ function ReciboDe(props: {
       },
     },
     total,
-    titular: `Vas a RECIBIR ${num(total)} piezas de ${orden.codigoSatelite} de ${nombre}`,
+    titular: total === 0 && cierra
+      ? `Vas a CERRAR la entrega de ${orden.codigoSatelite} con ${nombre}: ${num(totF)} piezas quedan como FALTANTE`
+      : `Vas a RECIBIR ${num(total)} piezas de ${orden.codigoSatelite} de ${nombre}`,
     detalle: (
       <p>
         {NOMBRE_PROCESO[proceso]} · {fmtFecha(fecha)}<br />
@@ -93,6 +96,7 @@ function ReciboDe(props: {
     ),
     errores: [],
     respaldo,
+    permiteCero: cierra,
   }
 
   return (

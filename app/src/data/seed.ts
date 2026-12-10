@@ -225,7 +225,7 @@ export async function datosDeEjemplo(repo: Repo): Promise<string[]> {
     // 3. En acabados, con garra puesta por el satélite después de tintorería.
     {
       orden: nuevaOrden(48, 'CF', 'sat-jsq', curvaDe(T_CHAQUETA, 'INDIGO', [30, 50, 50, 30]), 'tela-magnun-azul-1275', { INDIGO: 145 }, true),
-      hasta: 'EN_ACABADOS', dias: [1, 26, 28, 35, 36, 40, 42], tonos: { INDIGO: ['ME', 'FB'] },
+      hasta: 'EN_ACABADOS', dias: [1, 26, 28, 35, 36, 40, 45], tonos: { INDIGO: ['ME', 'FB'] },
     },
     // 4. En confección y ATRASADO (salió hace más de 30 días).
     {
@@ -307,7 +307,10 @@ async function avanzar(repo: Repo, o: OrdenCorte, ej: PasoEjemplo): Promise<void
   })
 
   // Tintorería: aquí se decide el tono.
-  const envTin = conTonos(recConf.map((l) => ({ talla: l.talla, base: l.base, cantidad: l.cantidad })), ej.tonos ?? {})
+  // Lo que llega con defecto también sigue (se recibe marcado); lo que faltó no.
+  const envTin = conTonos(
+    recConf.map((l) => ({ talla: l.talla, base: l.base, cantidad: l.cantidad + (l.defecto ?? 0) })), ej.tonos ?? {},
+  )
   const fEnvTin = f()
   await repo.registrarRemision({
     ...base, tipo: 'ENVIO', proceso: 'TINTORERIA', terceroId: 'tin-california', fecha: fEnvTin,

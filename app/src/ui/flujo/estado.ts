@@ -70,7 +70,7 @@ export interface EstadoProceso {
 
 export interface EstadoLote {
   procesos: EstadoProceso[]
-  /** Por tono (o base si no pasó por tintorería) y talla: lo que volvió del último proceso y no se ha revisado. */
+  /** Por tono ('' si no pasó por tintorería) y talla: lo que volvió del último proceso y no se ha revisado. */
   pendienteCalidad: Record<string, Curva>
   /** Primera y segunda aprobadas que aún no entran a bodega, por tono y talla. */
   pendienteIngreso: { PRIMERA: Record<string, Curva>; SEGUNDA: Record<string, Curva> }
@@ -80,13 +80,13 @@ export interface EstadoLote {
   ingresado: number
 }
 
-/** Tono con el que una fila entra a calidad/bodega. */
-export const tonoDeClave = (k: Clave) => deClave(k).tono ?? deClave(k).base
+/** Tono con el que una fila entra a calidad/bodega ('' si el lote no pasó por tintorería, igual que domain). */
+export const tonoDeClave = (k: Clave) => deClave(k).tono ?? ''
 
 export function estadoLote(
   orden: OrdenCorte, remisiones: Remision[], inspecciones: InspeccionCalidad[], ingresos: IngresoBodega[],
 ): EstadoLote {
-  const propias = remisiones.filter((r) => r.ordenCorteId === orden.id).sort((a, b) => a.numero - b.numero)
+  const propias = remisiones.filter((r) => r.ordenCorteId === orden.id).sort((a, b) => (a.fecha !== b.fecha ? (a.fecha < b.fecha ? -1 : 1) : a.numero - b.numero))
   const procesos: EstadoProceso[] = []
   let anterior: Mapa = {}
   for (const b of Object.keys(orden.curva) as Base[]) {
@@ -232,7 +232,7 @@ export function balanceSeguro(
 export const nombreTercero = (m: Maestros, id?: string) => m.terceros.find((t) => t.id === id)?.nombre ?? (id ? '¿?' : '—')
 export const tercero = (m: Maestros, id?: string): Tercero | undefined => m.terceros.find((t) => t.id === id)
 export const nombreTono = (m: Maestros, cod: string) =>
-  m.tonos.find((t) => t.cod === cod)?.nombre ?? (NOMBRE_BASE as Record<string, string>)[cod] ?? cod
+  !cod ? 'Sin tono' : m.tonos.find((t) => t.cod === cod)?.nombre ?? (NOMBRE_BASE as Record<string, string>)[cod] ?? cod
 export const etiquetaClave = (m: Maestros, k: Clave) => {
   const { base, tono } = deClave(k)
   return tono ? `${NOMBRE_BASE[base]} · ${nombreTono(m, tono)}` : NOMBRE_BASE[base]
