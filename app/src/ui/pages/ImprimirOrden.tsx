@@ -19,8 +19,9 @@ function useQr(texto: string | null): string | null {
   useEffect(() => {
     if (!texto) return
     let vivo = true
-    QRCode.toDataURL(texto, { margin: 1, width: 240, errorCorrectionLevel: 'M' })
-      .then((d) => { if (vivo) setSrc(d) })
+    // SVG: no necesita canvas y queda nítido al imprimir.
+    QRCode.toString(texto, { type: 'svg', margin: 1, errorCorrectionLevel: 'M' })
+      .then((svg) => { if (vivo) setSrc(`data:image/svg+xml;charset=utf-8,${encodeURIComponent(svg)}`) })
       .catch(() => { if (vivo) setSrc(null) })
     return () => { vivo = false }
   }, [texto])
