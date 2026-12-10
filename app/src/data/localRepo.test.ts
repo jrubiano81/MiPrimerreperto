@@ -41,6 +41,7 @@ describe('LocalRepo', () => {
     const a = await repo.crearOrdenCorte(orden('sat-wa'))
     const nueva = await repo.reasignarSatelite(a.id, 'sat-wig', 'Sin cupo', 'Prueba')
     expect(nueva.codigoSatelite).toBe('WIG001')
+    expect(nueva.reemplazaAId).toBe(a.id)
     const vieja = await repo.getOrdenCorte(a.id)
     expect(vieja?.estado).toBe('ANULADO')
     expect(vieja?.anulada?.reemplazadaPorId).toBe(nueva.id)

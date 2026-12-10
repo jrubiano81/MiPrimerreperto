@@ -293,6 +293,7 @@ export class LocalRepo implements Repo {
     const copia = this.crearEn(e, {
       ...base,
       sateliteId: nuevoSateliteId,
+      reemplazaAId: o.id,
       tercerosPlaneados: tp,
       creadoPor: por.trim(),
       observaciones: [base.observaciones, `Reasignada desde ${o.codigoSatelite}: ${motivo.trim()}`].filter(Boolean).join('\n'),

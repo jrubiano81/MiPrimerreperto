@@ -118,6 +118,9 @@ export default function Cortes() {
                 <b>{ref?.nombre ?? o.referenciaCod} <span className="muted">({o.referenciaCod})</span></b>
                 <div className="muted">{sat?.nombre ?? 'Satélite desconocido'} · {fecha(o.fecha)}</div>
                 {etapa && <div style={{ color: atrasado ? 'var(--bad)' : undefined }}>{etapa}</div>}
+                {o.reemplazaAId && !o.anulada && (
+                  <div className="muted">Reemplaza a {datos.ordenes.find((x) => x.id === o.reemplazaAId)?.codigoSatelite ?? 'otra orden'}</div>
+                )}
                 {o.anulada && (
                   <div className="muted">
                     Anulada: {o.anulada.motivo}

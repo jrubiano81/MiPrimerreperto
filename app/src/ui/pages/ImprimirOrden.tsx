@@ -89,6 +89,7 @@ export default function ImprimirOrden() {
   const tallas = ref?.tallas ?? [...new Set(Object.values(orden.curva).flatMap((c) => Object.keys(c ?? {})))]
   const total = totalDe(orden.curva)
   const usadas = BASES.filter((b) => orden.telaUsada[b] !== undefined)
+  const reemplazaA = orden.reemplazaAId ? datos.ordenes.find((o) => o.id === orden.reemplazaAId) : undefined
   const reemplazo = orden.anulada?.reemplazadaPorId ? datos.ordenes.find((o) => o.id === orden.anulada?.reemplazadaPorId) : undefined
 
   const rotulo = (
@@ -124,6 +125,7 @@ export default function ImprimirOrden() {
             <h1>DF · ORDEN DE PRODUCCIÓN · CORTE</h1>
             <div>N.º <b>{orden.numero}</b> · Fecha {fecha(orden.fecha)}</div>
             <div>Satélite: <b>{sat?.nombre ?? '—'}</b></div>
+            {reemplazaA && <div>Reemplaza a la orden {reemplazaA.codigoSatelite} (anulada)</div>}
           </div>
           <div className={s.codigoHoja}>{orden.codigoSatelite}</div>
         </div>
