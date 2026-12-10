@@ -1,0 +1,52 @@
+/* Estilos del flujo (lote y formularios). Móvil primero: dedos grandes, una columna. */
+.codigoGrande { font-size: 64px; line-height: 1; font-weight: 900; letter-spacing: 1px; color: var(--denim); margin: 0 }
+.cabecera { display: flex; flex-wrap: wrap; gap: 12px 24px; align-items: flex-end; justify-content: space-between }
+.datos { display: grid; grid-template-columns: repeat(auto-fit, minmax(140px, 1fr)); gap: 6px 16px; margin-top: 10px }
+.datos div { display: flex; flex-direction: column } .datos small { color: var(--muted); font-size: 12px }
+.acciones { display: flex; flex-wrap: wrap; gap: 8px }
+.acciones > * { flex: 1 1 160px; text-align: center; text-decoration: none; display: inline-flex; align-items: center; justify-content: center }
+.anulada { background: var(--bad-soft); border: 2px solid var(--bad); color: var(--bad); border-radius: 8px; padding: 14px; margin-bottom: 16px }
+
+/* Línea de tiempo */
+.linea { list-style: none; margin: 0; padding: 0 }
+.paso { position: relative; padding: 0 0 18px 34px }
+.paso::before { content: ''; position: absolute; left: 11px; top: 26px; bottom: 0; width: 2px; background: var(--line) }
+.paso:last-child::before { display: none }
+.punto { position: absolute; left: 0; top: 2px; width: 24px; height: 24px; border-radius: 50%; background: var(--zero); border: 2px solid var(--line) }
+.punto.activo { background: var(--copper-soft); border-color: var(--copper) }
+.punto.listo { background: var(--ok); border-color: var(--ok) }
+.punto.atrasado { background: var(--bad); border-color: var(--bad) }
+.pasoTitulo { display: flex; flex-wrap: wrap; gap: 6px 10px; align-items: center; font-weight: 700; font-size: 17px }
+.cifras { display: flex; flex-wrap: wrap; gap: 4px 14px; margin: 6px 0 8px; font-size: 14px }
+.cifras b { font-size: 16px }
+.atrasadoTxt { color: #fff; background: var(--bad); font-weight: 800; padding: 2px 8px; border-radius: 4px; font-size: 13px }
+
+/* Historial */
+.hist { list-style: none; margin: 0; padding: 0 }
+.hist li { border-bottom: 1px solid var(--line); padding: 10px 0 }
+.hist summary { cursor: pointer; display: flex; flex-wrap: wrap; gap: 4px 10px; align-items: center; min-height: 32px }
+
+/* Formularios */
+.campos { display: grid; grid-template-columns: repeat(auto-fit, minmax(200px, 1fr)); gap: 12px }
+.num { width: 64px; text-align: center; padding: 8px 2px }
+.num.mal { border-color: var(--bad); background: var(--bad-soft) }
+.seccion h3 { margin: 0 0 8px; font-size: 18px }
+.check { flex-direction: row; align-items: flex-start; gap: 10px; color: var(--ink); font-size: 16px; padding: 10px; border: 1px solid var(--line); border-radius: 6px; background: var(--copper-soft) }
+.check input { width: 26px; height: 26px; min-height: 26px; flex: none; margin: 0 }
+.motivos { display: grid; grid-template-columns: repeat(auto-fill, minmax(140px, 1fr)); gap: 10px }
+.total { font-size: 20px; font-weight: 800 }
+.guardar { width: 100%; font-size: 20px; min-height: 56px }
+.verde { background: var(--ok) !important; border-color: var(--ok) !important; color: #fff !important }
+.aviso { background: var(--copper-soft); color: var(--copper); padding: 10px 12px; border-radius: 6px }
+
+/* Confirmación grande */
+.velo { position: fixed; inset: 0; background: rgba(10, 20, 40, .55); z-index: 50; display: flex; align-items: flex-end; justify-content: center; padding: 12px }
+.caja { background: #fff; border-radius: 12px; padding: 20px; width: 100%; max-width: 520px; max-height: 92vh; overflow-y: auto }
+.caja h2 { font-size: 26px; line-height: 1.25; margin: 0 0 10px }
+.caja .btnSi { width: 100%; min-height: 64px; font-size: 22px; margin-top: 12px }
+.caja .btnNo { width: 100%; margin-top: 8px }
+@media (min-width: 700px) { .velo { align-items: center } }
+
+/* Éxito */
+.exito { text-align: center }
+.exito .ok { font-size: 56px; line-height: 1; color: var(--ok) }

@@ -1,0 +1,88 @@
+import { balanceLote } from '../../domain/balance'
+import { formatearCodigoSatelite, siguienteConsecutivoSatelite } from '../../domain/consecutivo'
+import type { BalanceLote, CurvaPorBase, EstadoLote, OrdenCorte, Tercero } from '../../domain/types'
+import { RepoError } from '../../data/repo'
+import type { Datos } from '../hooks'
+import { hoy, NOMBRE_PROCESO } from '../format'
+
+export const NOMBRE_ESTADO: Record<EstadoLote, string> = {
+  CORTADO: 'Cortado',
+  EN_PROCESO: 'En proceso',
+  EN_CALIDAD: 'En calidad',
+  TERMINADO: 'Terminado',
+  ANULADO: 'Anulada',
+}
+
+export const CHIP_ESTADO: Record<EstadoLote, string> = {
+  CORTADO: 'chip',
+  EN_PROCESO: 'chip cu',
+  EN_CALIDAD: 'chip cu',
+  TERMINADO: 'chip ok',
+  ANULADO: 'chip bad',
+}
+
+export const NOMBRE_ETAPA: Record<BalanceLote['etapaActual'], string> = {
+  CORTE: 'En sede (cortado)',
+  ...NOMBRE_PROCESO,
+  CALIDAD: 'Calidad',
+  BODEGA: 'Bodega',
+}
+
+/** Total de una curva por base (local, para no depender de nada más mientras se escribe). */
+export function totalDe(curva: CurvaPorBase): number {
+  let s = 0
+  for (const c of Object.values(curva)) for (const q of Object.values(c ?? {})) s += Number(q) || 0
+  return s
+}
+
+/** Balance de un lote sin tumbar la pantalla si el cálculo falla. */
+export function balanceSeguro(datos: Datos, orden: OrdenCorte): BalanceLote | null {
+  try {
+    return balanceLote(
+      orden,
+      datos.remisiones.filter((r) => r.ordenCorteId === orden.id),
+      datos.inspecciones.filter((i) => i.ordenCorteId === orden.id),
+      datos.ingresos.filter((i) => i.ordenCorteId === orden.id),
+      hoy(),
+    )
+  } catch {
+    return null
+  }
+}
+
+/** Código que le tocará a la próxima orden del satélite (ej. 'WA015'). */
+export function siguienteCodigo(ordenes: OrdenCorte[], sat: Tercero): string {
+  if (!sat.prefijo) return '—'
+  try {
+    return formatearCodigoSatelite(sat.prefijo, siguienteConsecutivoSatelite(ordenes, sat.id))
+  } catch {
+    return '—'
+  }
+}
+
+/** Último código usado por el satélite (incluye anuladas), o null si nunca ha tenido órdenes. */
+export function ultimoCodigo(ordenes: OrdenCorte[], satId: string): string | null {
+  let ult: OrdenCorte | null = null
+  for (const o of ordenes) if (o.sateliteId === satId && (!ult || o.consecutivoSatelite > ult.consecutivoSatelite)) ult = o
+  return ult?.codigoSatelite ?? null
+}
+
+/** Mensaje legible de cualquier error (RepoError trae la lista de errores de validación). */
+export function textoError(e: unknown): string {
+  if (e instanceof RepoError) return e.errores.map((x) => `• ${x.mensaje}`).join('\n')
+  return e instanceof Error ? e.message : String(e)
+}
+
+/** Lee un número escrito a la colombiana ('1,70' o '1.70'). Vacío → undefined. */
+export function leerNumero(v: string): number | undefined {
+  const t = v.trim().replace(/\s/g, '').replace(',', '.')
+  if (!t) return undefined
+  const n = Number(t)
+  return Number.isFinite(n) ? n : undefined
+}
+
+/** Lee un entero en pesos (quita puntos de miles). Vacío → undefined. */
+export function leerEntero(v: string): number | undefined {
+  const t = v.replace(/\D/g, '')
+  return t ? Number(t) : undefined
+}

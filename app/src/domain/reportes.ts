@@ -1,6 +1,11 @@
 import type {
   Base, COP, Fecha, IngresoBodega, InspeccionCalidad, Maestros, OrdenCorte, Remision,
 } from './types'
+import { BASES } from './types'
+import {
+  calcularBalance, conteoInspecciones, cuentasDeOrden, enPoderCuenta, enRango, fisico, num, partesClave,
+  sumar, totalConteo, totalCurvaPorBase, type Conteo,
+} from './motor'
 
 export interface FilaCortesPorSatelite {
   sateliteId: string
@@ -19,7 +24,17 @@ export interface FilaCortesPorSatelite {
   atrasadas: number
 }
 
-/** Reporte de cortes por satélite (filtrable por fechas de la orden). */
+const redondear1 = (n: number) => Math.round(n * 10) / 10
+
+/**
+ * Reporte de cortes por satélite (filtrable por fechas de la orden).
+ * - Una fila por satélite ACTIVO, aunque no tenga cortes. Las órdenes anuladas no cuentan.
+ * - ordenes / unidadesCortadas / segundas / % / días / atrasadas: de las órdenes de ese satélite.
+ * - recibidas: físico (buenas + defecto) que devolvió de confección.
+ * - enPoder y faltantes: confección + garra de ese satélite (la garra puede ser de lotes de otro satélite).
+ * - diasPromedio: promedio (1 decimal) de días en confección de los lotes que ya no tiene en su poder.
+ * - atrasadas: lotes con la confección atrasada (fecha de regreso vencida o más días que `diasEstimados`).
+ */
 export function cortesPorSatelite(
   ordenes: OrdenCorte[],
   remisiones: Remision[],
@@ -29,8 +44,57 @@ export function cortesPorSatelite(
   hoy: Fecha,
   filtro?: { desde?: Fecha; hasta?: Fecha },
 ): FilaCortesPorSatelite[] {
-  void ordenes; void remisiones; void inspecciones; void ingresos; void maestros; void hoy; void filtro
-  throw new Error('TODO')
+  const vigentes = ordenes.filter((o) => !o.anulada && enRango(o.fecha, filtro?.desde, filtro?.hasta))
+  const datos = vigentes.map((o) => ({
+    orden: o,
+    balance: calcularBalance(o, remisiones, inspecciones, ingresos, hoy, maestros.terceros),
+    calidad: conteoInspecciones(o.id, inspecciones),
+  }))
+
+  return maestros.terceros
+    .filter((t) => t.tipo === 'SATELITE' && t.activo)
+    .map((sat) => {
+      const propias = datos.filter((d) => d.orden.sateliteId === sat.id)
+      let enPoder = 0
+      let recibidas = 0
+      let faltantes = 0
+      for (const d of datos) {
+        for (const c of d.balance.cuentas) {
+          if (c.terceroId !== sat.id || (c.proceso !== 'CONFECCION' && c.proceso !== 'GARRA')) continue
+          enPoder += enPoderCuenta(c)
+          faltantes += totalConteo(c.faltante)
+          if (c.proceso === 'CONFECCION') recibidas += totalConteo(c.recibido)
+        }
+      }
+      let primera = 0
+      let segundas = 0
+      const dias: number[] = []
+      let atrasadas = 0
+      for (const d of propias) {
+        primera += totalConteo(d.calidad.primera)
+        segundas += totalConteo(d.calidad.segunda)
+        const conf = d.balance.procesos.find((p) => p.proceso === 'CONFECCION')
+        if (conf) {
+          if (conf.enviado > 0 && conf.enPoder === 0 && conf.diasEnTercero !== undefined) dias.push(conf.diasEnTercero)
+          if (conf.atrasado) atrasadas++
+        }
+      }
+      const revisadas = primera + segundas
+      return {
+        sateliteId: sat.id,
+        nombre: sat.nombre,
+        prefijo: sat.prefijo ?? '',
+        ordenes: propias.length,
+        unidadesCortadas: propias.reduce((s, d) => s + totalCurvaPorBase(d.orden.curva), 0),
+        enPoder,
+        recibidas,
+        faltantes,
+        segundas,
+        porcentajeSegunda: revisadas > 0 ? redondear1((segundas / revisadas) * 100) : 0,
+        diasPromedio: dias.length ? redondear1(dias.reduce((s, x) => s + x, 0) / dias.length) : null,
+        atrasadas,
+      }
+    })
 }
 
 export interface ReporteTintoreria {
@@ -41,13 +105,84 @@ export interface ReporteTintoreria {
   costoEstimado: COP
 }
 
-/** Reporte de tintorería en dos tablas: primarios (base) y secundarios (tono). */
+/**
+ * Reporte de tintorería en dos tablas: primarios (base) y secundarios (tono).
+ * - Primarios y `enviadas`: líneas de ENVIOS a tintorería cuya fecha está en el filtro.
+ * - `recibidas`: físico (buenas + defecto) de RECIBOS de tintorería cuya fecha está en el filtro.
+ * - `enPoder`: lo que la tintorería tiene HOY por referencia y tono (no depende de las fechas).
+ * - costoEstimado: enviadas × tarifa de TINTORERIA del tercero al que se envió.
+ * Las órdenes anuladas no cuentan. `terceroId` filtra por tintorería.
+ */
 export function reporteTintoreria(
   ordenes: OrdenCorte[],
   remisiones: Remision[],
   maestros: Maestros,
   filtro?: { desde?: Fecha; hasta?: Fecha; terceroId?: string },
 ): ReporteTintoreria {
-  void ordenes; void remisiones; void maestros; void filtro
-  throw new Error('TODO')
+  const vigentes = new Map(ordenes.filter((o) => !o.anulada).map((o) => [o.id, o]))
+  const deTercero = (id: string) => !filtro?.terceroId || filtro.terceroId === id
+
+  const primarios: Conteo = new Map() // ref|base
+  const enviadas: Conteo = new Map() // ref|tono
+  const recibidas: Conteo = new Map()
+  const enPoder: Conteo = new Map()
+  let costo = 0
+
+  for (const r of remisiones) {
+    const o = vigentes.get(r.ordenCorteId)
+    if (!o || r.proceso !== 'TINTORERIA' || !deTercero(r.terceroId)) continue
+    if (!enRango(r.fecha, filtro?.desde, filtro?.hasta)) continue
+    if (r.tipo === 'ENVIO') {
+      const tarifa = num(maestros.terceros.find((t) => t.id === r.terceroId)?.tarifas?.TINTORERIA)
+      for (const l of r.lineas ?? []) {
+        const q = num(l.cantidad)
+        sumar(primarios, `${o.referenciaCod}|${l.base}`, q)
+        sumar(enviadas, `${o.referenciaCod}|${l.tono ?? ''}`, q)
+        costo += q * tarifa
+      }
+    } else {
+      for (const l of r.lineas ?? []) sumar(recibidas, `${o.referenciaCod}|${l.tono ?? ''}`, fisico(l))
+    }
+  }
+
+  for (const o of vigentes.values()) {
+    const { cuentas } = cuentasDeOrden(o, remisiones)
+    for (const c of cuentas) {
+      if (c.proceso !== 'TINTORERIA' || !deTercero(c.terceroId) || enPoderCuenta(c) === 0) continue
+      for (const [k, v] of c.saldo) if (v > 0) sumar(enPoder, `${o.referenciaCod}|${partesClave(k).tono}`, v)
+    }
+  }
+
+  const ordenBase = (b: Base) => BASES.indexOf(b)
+  const filasPrimarios = [...primarios]
+    .filter(([, q]) => q > 0)
+    .map(([k, unidades]) => {
+      const [referenciaCod, base] = k.split('|')
+      return { referenciaCod, base: base as Base, unidades }
+    })
+    .sort((a, b) => a.referenciaCod.localeCompare(b.referenciaCod) || ordenBase(a.base) - ordenBase(b.base))
+
+  const ordenTono = (cod: string) => {
+    const i = maestros.tonos.findIndex((t) => t.cod === cod)
+    return i < 0 ? Number.MAX_SAFE_INTEGER : i
+  }
+  const llaves = new Set([...enviadas.keys(), ...recibidas.keys(), ...enPoder.keys()])
+  const filasSecundarios = [...llaves]
+    .map((k) => {
+      const [referenciaCod, tono] = k.split('|')
+      return {
+        referenciaCod,
+        tono,
+        enviadas: enviadas.get(k) ?? 0,
+        recibidas: recibidas.get(k) ?? 0,
+        enPoder: enPoder.get(k) ?? 0,
+      }
+    })
+    .filter((f) => f.enviadas > 0 || f.recibidas > 0 || f.enPoder > 0)
+    .sort(
+      (a, b) =>
+        a.referenciaCod.localeCompare(b.referenciaCod) || ordenTono(a.tono) - ordenTono(b.tono) || a.tono.localeCompare(b.tono),
+    )
+
+  return { primarios: filasPrimarios, secundarios: filasSecundarios, costoEstimado: Math.round(costo) }
 }
