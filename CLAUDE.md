@@ -26,10 +26,10 @@ confección (satélites), tintorería y acabados. Todo el texto de la app en esp
 ## Dueños de archivos (trabajo en paralelo: no edites archivos de otro dueño)
 | Dueño | Archivos |
 |---|---|
-| director | `App.tsx`, `main.tsx`, `index.css`, `domain/types.ts`, `data/repo.ts`, `data/index.ts`, `ui/hooks.ts`, `ui/format.ts`, `PLAN.md`, `CLAUDE.md` |
+| director | `ui/components/CurvaGrid.tsx`, `App.tsx`, `main.tsx`, `index.css`, `domain/types.ts`, `data/repo.ts`, `data/index.ts`, `ui/hooks.ts`, `ui/format.ts`, `PLAN.md`, `CLAUDE.md` |
 | dominio | `domain/*.ts` (menos `types.ts`) y sus pruebas |
 | nube | `supabase/**`, `data/supabaseRepo.ts`, `docs/despliegue.md` |
-| cortes | `data/localRepo.ts`, `data/seed.ts`, `ui/components/**`, `ui/pages/{Cortes,NuevaOrden,ImprimirOrden,Maestros}.tsx` |
+| cortes | `data/localRepo.ts`, `data/seed.ts`, `ui/pages/{Cortes,NuevaOrden,ImprimirOrden,Maestros}.tsx` |
 | flujo | `ui/pages/{Lote,Registrar}.tsx`, `ui/flujo/**` |
 | reportes | `ui/pages/{Tablero,Satelites,Reportes,Pagos}.tsx`, `ui/reportes/**` |
 
