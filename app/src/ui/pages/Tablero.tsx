@@ -49,7 +49,7 @@ export default function Tablero() {
 
     const ordenPorId = new Map(datos.ordenes.map((o) => [o.id, o]))
     const ultimos = [...datos.remisiones]
-      .sort((a, b) => (b.creadoEn || b.fecha).localeCompare(a.creadoEn || a.fecha))
+      .sort((a, b) => b.fecha.localeCompare(a.fecha) || (b.numero ?? 0) - (a.numero ?? 0))
       .slice(0, 10)
 
     return {

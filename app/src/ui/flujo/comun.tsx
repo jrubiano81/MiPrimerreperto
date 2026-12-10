@@ -94,7 +94,7 @@ export function PieGuardar(props: { ctx: Ctx; borrador: Borrador; onGuardado: (r
           )}
         </div>
       </div>
-      {errores.length > 0 && <p className="err">{errores.join('\n')}</p>}
+      {errores.length > 0 && <p className="err">{[...new Set(errores.map((e) => e.replace(/\.$/, '')))].join('.\n') + '.'}</p>}
       {errGuardar && <p className="err">No se pudo guardar:{'\n'}{errGuardar}</p>}
       <button
         className={`btn primary ${s.guardar}`}

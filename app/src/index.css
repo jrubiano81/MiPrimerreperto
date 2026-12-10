@@ -34,3 +34,6 @@ td.n, th.n { text-align: right }
 .err { background: var(--bad-soft); color: var(--bad); padding: 10px 12px; border-radius: 6px; white-space: pre-line }
 .scroll { overflow-x: auto }
 @media print { .top, .no-print { display: none !important } main { padding: 0 } body { background: #fff } .panel { border: none } }
+.curva-grid th[scope=row] { white-space: nowrap; font-size: 14px; color: var(--ink) }
+.curva-grid tfoot td, .curva-grid tfoot th { border-top: 2px solid var(--line); border-bottom: none }
+.curva-grid td { padding: 4px }

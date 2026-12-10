@@ -1,5 +1,5 @@
 import type {
-  BalanceLote, CurvaPorBase, IngresoBodega, InspeccionCalidad, OrdenCorte, Remision, Fecha,
+  BalanceLote, Tercero, CurvaPorBase, IngresoBodega, InspeccionCalidad, OrdenCorte, Remision, Fecha,
 } from './types'
 import { calcularBalance, totalCurvaPorBase } from './motor'
 
@@ -23,8 +23,10 @@ export function balanceLote(
   inspecciones: InspeccionCalidad[],
   ingresos: IngresoBodega[],
   hoy: Fecha,
+  /** Opcional: si viene, el atraso sin fecha estimada se mide contra diasEstimados del tercero. */
+  terceros?: Tercero[],
 ): BalanceLote {
-  const { cuentas, cierres, ...balance } = calcularBalance(orden, remisiones, inspecciones, ingresos, hoy)
+  const { cuentas, cierres, ...balance } = calcularBalance(orden, remisiones, inspecciones, ingresos, hoy, terceros)
   void cuentas; void cierres
   return balance
 }

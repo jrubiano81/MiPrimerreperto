@@ -56,7 +56,7 @@ export function calcularBalances(d: Datos, g: PorOrden, hoyStr: Fecha): Balances
   for (const o of d.ordenes) {
     if (o.estado === 'ANULADO') continue
     const r = intentar(() =>
-      balanceLote(o, g.remisiones.get(o.id) ?? [], g.inspecciones.get(o.id) ?? [], g.ingresos.get(o.id) ?? [], hoyStr))
+      balanceLote(o, g.remisiones.get(o.id) ?? [], g.inspecciones.get(o.id) ?? [], g.ingresos.get(o.id) ?? [], hoyStr, d.maestros.terceros))
     if (r.ok) porOrden.set(o.id, conAtrasoPorTercero(r.v, d.maestros.terceros))
     else error ??= r.error
   }
@@ -164,11 +164,10 @@ export function descargarCSV(nombreArchivo: string, filas: (string | number | nu
   setTimeout(() => URL.revokeObjectURL(url), 1000)
 }
 
-/** Porcentaje legible: 0.034 → '3,4 %', 3.4 → '3,4 %' (acepta fracción o porcentaje). */
+/** Porcentaje legible. Recibe escala 0–100 (así lo entrega domain): 3.4 → '3,4 %'. */
 export function pct(v: number | null | undefined): string {
   if (v === null || v === undefined || Number.isNaN(v)) return '—'
-  const p = v <= 1 ? v * 100 : v
-  return `${p.toLocaleString('es-CO', { maximumFractionDigits: 1 })} %`
+  return `${v.toLocaleString('es-CO', { maximumFractionDigits: 1 })} %`
 }
 
 /** Número de teléfono para wa.me: solo dígitos y con 57 adelante. */

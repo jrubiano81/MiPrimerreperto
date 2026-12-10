@@ -178,12 +178,13 @@ export const sumarDias = (iso: string, n: number) => {
 /** Balance del lote con domain; si domain aún no está listo, se calcula aquí lo básico. */
 export function balanceSeguro(
   orden: OrdenCorte, remisiones: Remision[], inspecciones: InspeccionCalidad[], ingresos: IngresoBodega[],
-  hoy: string, est: EstadoLote,
+  hoy: string, est: EstadoLote, terceros?: Tercero[],
 ): { balance: BalanceLote; deDomain: boolean } {
   try {
     const b = balanceLote(
       orden, remisiones.filter((r) => r.ordenCorteId === orden.id),
       inspecciones.filter((i) => i.ordenCorteId === orden.id), ingresos.filter((g) => g.ordenCorteId === orden.id), hoy,
+      terceros,
     )
     return { balance: b, deDomain: true }
   } catch {

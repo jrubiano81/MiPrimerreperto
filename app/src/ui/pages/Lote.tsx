@@ -39,7 +39,7 @@ function DetalleLote({ datos, orden }: { datos: Datos; orden: OrdenCorte }) {
   const ref = m.referencias.find((r) => r.cod === orden.referenciaCod)
   const tallas = tallasDe(orden, ref)
   const est = estadoLote(orden, datos.remisiones, datos.inspecciones, datos.ingresos)
-  const { balance, deDomain } = balanceSeguro(orden, datos.remisiones, datos.inspecciones, datos.ingresos, hoy(), est)
+  const { balance, deDomain } = balanceSeguro(orden, datos.remisiones, datos.inspecciones, datos.ingresos, hoy(), est, datos.maestros.terceros)
   const estado = orden.anulada ? 'ANULADO' : balance.estado
   const anulada = !!orden.anulada
   const reemplazo = orden.anulada?.reemplazadaPorId ? datos.ordenes.find((o) => o.id === orden.anulada?.reemplazadaPorId) : undefined
@@ -269,7 +269,7 @@ function Acciones(props: { datos: Datos; orden: OrdenCorte; balance: BalanceLote
         {!orden.anulada && puedeCambiar && (
           <button className="btn" onClick={() => setAbierto(abierto === 'satelite' ? 'ninguno' : 'satelite')}>Cambiar satélite</button>
         )}
-        {!orden.anulada && (
+        {!orden.anulada && !datos.remisiones.some((r) => r.ordenCorteId === orden.id) && (
           <button className="btn danger" onClick={() => setAbierto(abierto === 'anular' ? 'ninguno' : 'anular')}>Anular orden</button>
         )}
       </div>

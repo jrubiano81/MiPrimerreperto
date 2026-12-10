@@ -30,8 +30,8 @@ INGRESO A BODEGA               → SKU CAT-REF-TALLA-TONO (PT-SK-10-NG)
 
 | Fase | Qué incluye | Estado |
 |---|---|---|
-| 1. Producción (piloto local) | Maestros (satélites con prefijo, tintorerías, acabados, referencias, tonos, telas); orden de corte con consecutivo por satélite; envíos y recibos por etapa con validaciones; calidad; ingreso a bodega; tablero por satélite; reportes (cortes por satélite, tintorería primarios/secundarios); liquidación a terceros; impresión de orden y rótulo de lote | En construcción |
-| 2. Nube y usuarios | Base de datos Supabase, consecutivo atómico en SQL, roles (admin, corte, bodega, vendedor), despliegue web, copia de seguridad | En construcción (esquema) |
+| 1. Producción (piloto local) | Maestros (satélites con prefijo, tintorerías, acabados, referencias, tonos, telas); orden de corte con consecutivo por satélite; envíos y recibos por etapa con validaciones; calidad; ingreso a bodega; tablero por satélite; reportes (cortes por satélite, tintorería primarios/secundarios); liquidación a terceros; impresión de orden y rótulo de lote | Listo para piloto (modo local) |
+| 2. Nube y usuarios | Base de datos Supabase, consecutivo atómico en SQL, roles (admin, corte, bodega, vendedor), despliegue web, copia de seguridad | Base de datos lista y probada; falta pantalla de ingreso con usuario y crear la cuenta en Supabase |
 | 3. Inventario y ventas | Unir con el "DF ERP" actual: stock por sitio, POS móvil en el Madrugón con lector por cámara, comprobante por WhatsApp, códigos de barras | Siguiente |
 | 4. Insumos y costos | Kardex de tela e insumos, consumo real vs estándar, costo real por lote vs estándar, margen por referencia | Después |
 
@@ -45,6 +45,15 @@ INGRESO A BODEGA               → SKU CAT-REF-TALLA-TONO (PT-SK-10-NG)
 | cortes | Capa local + semillas con datos reales, maestros, lista y nueva orden de corte, impresión de orden y rótulo |
 | flujo | Detalle del lote con línea de tiempo, formularios de envío/recibo/tintorería/calidad/ingreso |
 | reportes | Tablero de producción, tablero de satélites, reportes y pagos a terceros |
+
+## Decisiones tomadas (se pueden cambiar)
+- Después de WA999 sigue WA1000; un código nunca se repite, ni anulado.
+- Cambiar de satélite solo antes del primer envío a confección: la orden vieja queda anulada y la nueva toma el siguiente código del nuevo satélite.
+- Solo se anula una orden que no ha salido a ningún taller.
+- Base APT puede ir a cualquier tono mientras se define.
+- Lo recibido con defecto sigue al siguiente paso; se decide en calidad.
+- Si el taller "cierra la entrega", lo que no devolvió queda como faltante para reclamar.
+- Acabados quedó con tarifa $0 hasta saber el taller y el precio.
 
 ## Preguntas abiertas (para Julián)
 1. Faltan 2 de los 6 satélites: nombre y prefijo.

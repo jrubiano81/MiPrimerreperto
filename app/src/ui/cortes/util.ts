@@ -55,6 +55,7 @@ export function balanceSeguro(datos: Datos, orden: OrdenCorte): BalanceLote | nu
       datos.inspecciones.filter((i) => i.ordenCorteId === orden.id),
       datos.ingresos.filter((i) => i.ordenCorteId === orden.id),
       hoy(),
+      datos.maestros.terceros,
     )
   } catch {
     return null
