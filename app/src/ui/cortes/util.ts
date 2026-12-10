@@ -1,9 +1,20 @@
 import { balanceLote } from '../../domain/balance'
 import { formatearCodigoSatelite, siguienteConsecutivoSatelite } from '../../domain/consecutivo'
-import type { BalanceLote, CurvaPorBase, EstadoLote, OrdenCorte, Tercero } from '../../domain/types'
+import type {
+  BalanceLote, Categoria, CurvaPorBase, EstadoLote, OrdenCorte, Proceso, Tercero, TipoTercero,
+} from '../../domain/types'
 import { RepoError } from '../../data/repo'
 import type { Datos } from '../hooks'
 import { hoy, NOMBRE_PROCESO } from '../format'
+
+/** Procesos que cobra cada tipo de tercero (tarifas en Maestros). */
+export const PROCESOS_DE_TIPO: Record<TipoTercero, Proceso[]> = {
+  SATELITE: ['CONFECCION', 'GARRA'],
+  TINTORERIA: ['TINTORERIA'],
+  ACABADOS: ['ACABADO'],
+}
+
+export const CATEGORIAS: Record<Categoria, string> = { PT: 'Pantalón', FA: 'Falda', SH: 'Short', CH: 'Chaqueta' }
 
 export const NOMBRE_ESTADO: Record<EstadoLote, string> = {
   CORTADO: 'Cortado',

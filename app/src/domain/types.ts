@@ -161,6 +161,8 @@ export interface OrdenCorte {
   revisadoPor?: string
   observaciones?: string
   estado: EstadoLote
+  /** Si esta orden nació de reasignar otra de satélite: id de la orden anulada. */
+  reemplazaAId?: string
   /** Si se anuló o se reasignó de satélite: queda el historial, el código nunca se reutiliza. */
   anulada?: { fecha: FechaHora; motivo: string; por: string; reemplazadaPorId?: string }
   creadoEn: FechaHora
@@ -252,6 +254,13 @@ export interface InspeccionCalidad {
 
 export type NuevaInspeccion = Omit<InspeccionCalidad, 'id' | 'creadoEn'>
 
+/** Sitios donde se guarda producto terminado. */
+export const BODEGAS = [
+  { id: 'BODEGA', nombre: 'Bodega principal' },
+  { id: 'MADRUGON-1', nombre: 'Madrugón · Puesto 1' },
+  { id: 'MADRUGON-2', nombre: 'Madrugón · Puesto 2' },
+] as const
+
 export interface LineaIngreso {
   talla: Talla
   tono: string
@@ -265,6 +274,7 @@ export interface IngresoBodega {
   fecha: Fecha
   bodega: string // 'BODEGA', 'MADRUGON-1', 'MADRUGON-2'
   lineas: LineaIngreso[]
+  observaciones?: string
   registradoPor: string
   creadoEn: FechaHora
 }

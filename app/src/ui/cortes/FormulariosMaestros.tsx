@@ -5,19 +5,13 @@ import {
 } from '../../domain/types'
 import type { Datos } from '../hooks'
 import { NOMBRE_BASE, NOMBRE_PROCESO } from '../format'
-import { leerEntero, leerNumero, siguienteCodigo, textoError, ultimoCodigo } from './util'
+import {
+  CATEGORIAS, leerEntero, leerNumero, PROCESOS_DE_TIPO, siguienteCodigo, textoError, ultimoCodigo,
+} from './util'
 import s from './cortes.module.css'
 
 const str = (v: number | undefined) => (v === undefined ? '' : String(v))
 const dec = (v: number | undefined) => (v === undefined ? '' : String(v).replace('.', ','))
-
-export const PROCESOS_DE_TIPO: Record<TipoTercero, Proceso[]> = {
-  SATELITE: ['CONFECCION', 'GARRA'],
-  TINTORERIA: ['TINTORERIA'],
-  ACABADOS: ['ACABADO'],
-}
-
-export const CATEGORIAS: Record<Categoria, string> = { PT: 'Pantalón', FA: 'Falda', SH: 'Short', CH: 'Chaqueta' }
 
 /** Botones Guardar/Cancelar y el error del repo. */
 function Pie({ error, guardando, onCancelar }: { error: string | null; guardando: boolean; onCancelar: () => void }) {

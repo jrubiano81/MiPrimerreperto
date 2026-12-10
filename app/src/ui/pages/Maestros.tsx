@@ -3,10 +3,8 @@ import type { Repo } from '../../data/repo'
 import type { TipoTercero } from '../../domain/types'
 import { useDatos, type Datos } from '../hooks'
 import { money, NOMBRE_BASE, NOMBRE_PROCESO, num } from '../format'
-import {
-  CATEGORIAS, FormReferencia, FormTela, FormTercero, FormTono, PROCESOS_DE_TIPO,
-} from '../cortes/FormulariosMaestros'
-import { siguienteCodigo, textoError, ultimoCodigo } from '../cortes/util'
+import { FormReferencia, FormTela, FormTercero, FormTono } from '../cortes/FormulariosMaestros'
+import { CATEGORIAS, PROCESOS_DE_TIPO, siguienteCodigo, textoError, ultimoCodigo } from '../cortes/util'
 import s from '../cortes/cortes.module.css'
 
 type Pestana = 'SATELITE' | 'TINTORERIA' | 'ACABADOS' | 'REFERENCIAS' | 'TONOS' | 'TELAS'
