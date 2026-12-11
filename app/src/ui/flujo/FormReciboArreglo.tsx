@@ -74,7 +74,7 @@ function ReciboArreglo(props: { ctx: Ctx; arreglo: EstadoArreglo; onGuardado: (r
   const precioMayor = ref?.precioMayor ?? 0
   const cobro = totF * precioMayor
   const notaCobro = cierra && totF > 0
-    ? `*No devolvió ${totF}: se le cobran a precio por mayor${precioMayor ? ` = ${money(cobro)}` : ''}.*`
+    ? `*No devolvió ${totF}: se le ${totF === 1 ? 'cobra' : 'cobran'} a precio por mayor${precioMayor ? ` = ${money(cobro)}` : ''}.*`
     : undefined
 
   const borrador: Borrador = {
@@ -87,7 +87,7 @@ function ReciboArreglo(props: { ctx: Ctx; arreglo: EstadoArreglo; onGuardado: (r
     },
     total,
     titular: total === 0 && cierra
-      ? `Vas a CERRAR el arreglo de ${orden.codigoSatelite} con ${nombre}: ${num(totF)} prendas quedan como FALTANTE y se cobran`
+      ? `Vas a CERRAR el arreglo de ${orden.codigoSatelite} con ${nombre}: ${num(totF)} ${totF === 1 ? 'prenda queda como FALTANTE y se cobra' : 'prendas quedan como FALTANTE y se cobran'}`
       : `Vas a RECIBIR ${num(total)} prendas de ARREGLO de ${orden.codigoSatelite} de ${nombre}`,
     detalle: (
       <div>
@@ -98,7 +98,7 @@ function ReciboArreglo(props: { ctx: Ctx; arreglo: EstadoArreglo; onGuardado: (r
         </p>
         {totF > 0 && (cierra
           ? <p style={{ margin: 0, color: 'var(--bad)', fontWeight: 800 }}>
-            {nombre} cierra el arreglo: {num(totF)} prendas quedan FALTANTES y se le cobran a precio por mayor
+            {nombre} cierra el arreglo: {totF === 1 ? '1 prenda queda FALTANTE y se le cobra' : `${num(totF)} prendas quedan FALTANTES y se le cobran`} a precio por mayor
             {precioMayor ? `: ${num(totF)} × ${money(precioMayor)} = ${money(cobro)}` : ''}.
           </p>
           : <p style={{ margin: 0 }}>Quedan en poder de {nombre}: {num(totF)}</p>)}
@@ -167,7 +167,7 @@ function ReciboArreglo(props: { ctx: Ctx; arreglo: EstadoArreglo; onGuardado: (r
         {totF > 0 && (
           <p style={{ margin: '4px 0 0', color: cierra ? 'var(--bad)' : undefined, fontWeight: cierra ? 800 : 400 }}>
             {cierra
-              ? `${num(totF)} prendas quedan FALTANTES: cobro a ${nombre}${precioMayor ? ` por ${money(cobro)}` : ''}.`
+              ? `${totF === 1 ? '1 prenda queda FALTANTE' : `${num(totF)} prendas quedan FALTANTES`}: cobro a ${nombre}${precioMayor ? ` por ${money(cobro)}` : ''}.`
               : `${nombre} sigue con ${num(totF)} prendas en arreglo.`}
           </p>
         )}

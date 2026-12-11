@@ -127,7 +127,7 @@ export function textoMovimiento(r: Resultado, ctx: Ctx): { texto: string; telefo
         }
       }
       lineas.push(`*Total: ${total} buenas${def ? ` + ${def} con defecto` : ''}*`)
-      if (x.cierraEnvio) lineas.push('El taller cierra esta entrega: lo que falta queda como FALTANTE.')
+      if (x.cierraEnvio) lineas.push(x.arreglo ? 'El taller cierra el arreglo.' : 'El taller cierra esta entrega: lo que falta queda como FALTANTE.')
     } else {
       lineas.push(`*Total: ${total} piezas*`)
     }

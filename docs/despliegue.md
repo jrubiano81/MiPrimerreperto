@@ -34,7 +34,7 @@ Se usan dos servicios gratuitos:
 
 ## Paso 2. Crear las tablas y cargar los datos (SQL Editor)
 
-En el repositorio hay 5 archivos que se pegan **en este orden**, uno por uno:
+En el repositorio hay 6 archivos que se pegan **en este orden**, uno por uno:
 
 | Orden | Archivo | Qué hace |
 |---|---|---|
@@ -42,10 +42,14 @@ En el repositorio hay 5 archivos que se pegan **en este orden**, uno por uno:
 | 2 | `supabase/migrations/0002_funciones.sql` | El consecutivo automático por satélite (WA001, WIG001…) |
 | 3 | `supabase/migrations/0003_seguridad.sql` | Quién puede ver y hacer qué (roles) |
 | 4 | `supabase/migrations/0004_inventario.sql` | Quita las bases (Índigo/Negro/APT) y agrega insumos, ficha técnica, rollos de tela, kardex y códigos de barras |
-| 5 | `supabase/seed.sql` | Los datos reales: satélites, tintorería, referencias con ficha técnica, tonos, telas, insumos y los 1056 códigos de barras del catálogo |
+| 5 | `supabase/migrations/0005_arreglos.sql` | Calidad con **arreglo** y **baja**: guarda la revisión y crea sola la remisión de arreglo al tercero que dañó las prendas |
+| 6 | `supabase/seed.sql` | Los datos reales: satélites, tintorería, referencias con ficha técnica, tonos, telas, insumos y los 1056 códigos de barras del catálogo |
 
-> **¿Ya tenía la base funcionando con los archivos 1 a 3?** No borre nada: corra solo el **4** y después el **5**.
+> **¿Ya tenía la base funcionando con los archivos 1 a 3?** No borre nada: corra el **4**, el **5** y el **6**.
 > Vea más abajo "Actualizar a la versión 2 (sin bases, con inventario)".
+>
+> **¿Ya tenía la base con los archivos 1 a 4?** Corra solo el **5** (`0005_arreglos.sql`). Vea más abajo
+> "Actualizar a la versión 3 (arreglos y bajas en calidad)".
 
 Para cada archivo:
 
@@ -63,7 +67,7 @@ Para cada archivo:
 `movimientos_material` empiezan vacías (se llenan cuando bodega registre la tela que llega).
 
 > Si un archivo sale con error "already exists", es porque ya se había corrido antes: no pasa nada, siga con el
-> siguiente. Los archivos 1 a 3 se corren **una sola vez**; el 4 y el 5 se pueden repetir sin daño.
+> siguiente. Los archivos 1 a 3 se corren **una sola vez**; el 4, el 5 y el 6 se pueden repetir sin daño.
 >
 > El archivo `seed.sql` es largo (unas 1.150 líneas, por los códigos de barras). Cópielo completo con
 > **Copy raw file**; el SQL Editor lo corre sin problema.
@@ -113,6 +117,45 @@ Si la base ya estaba creada con los archivos 1 a 3 (y quizá con datos reales), 
 
 ---
 
+## Actualizar a la versión 3 (arreglos y bajas en calidad)
+
+Si la base ya tiene los archivos 1 a 4, haga esto **una vez**:
+
+1. **Antes**, saque una copia (ver "Copias de seguridad" al final): exporte `remisiones` e `inspecciones_calidad`.
+2. Corra `supabase/migrations/0005_arreglos.sql` en el SQL Editor (**Run**). Debe salir
+   **"Success. No rows returned"**. No borra ni cambia datos: solo agrega columnas y funciones. Se puede repetir
+   sin daño.
+3. En Vercel haga **Redeploy** de la app. **Importante:** después de 0005 la versión vieja de la app ya no puede
+   guardar revisiones de calidad (ahora se guardan con una función nueva); por eso la app nueva y 0005 van juntas.
+
+**Revise que quedó bien:** en **Table Editor** → `remisiones` deben aparecer las columnas `arreglo` (todas en
+`false`) e `inspeccion_id` (vacía); en `inspecciones_calidad`, la columna `destinos` (con `[]`).
+
+**Qué cambia con 0005:**
+
+| Antes | Ahora |
+|---|---|
+| En calidad cada prenda salía como 1ra o 2da | Sale como **primera**, **segunda**, **arreglo** o **baja** (dañada). Revisadas = 1ra + 2da + arreglo + baja. |
+| — | Por cada arreglo se elige el **responsable** (tercero y proceso donde se dañó). Al guardar la revisión se crea **sola**, en la misma operación, la **remisión de arreglo** (ENVIO) a ese tercero, con su número de remisión consecutivo y regreso estimado a **5 días**. Si algo falla no queda nada guardado (ni la revisión ni las remisiones). |
+| — | El regreso del arreglo se registra como un **RECIBO de arreglo**. Lo que vuelve pasa otra vez por calidad. Los arreglos **no se pagan**. |
+| — | Las **bajas** y lo que no devuelven se le **cobran al responsable a precio por mayor** (lo calcula la app en Pagos). |
+
+**Quién puede qué en calidad (desde 0005):**
+
+| Rol | Calidad |
+|---|---|
+| `admin` | Registra calidad, envíos y recibos de arreglo; es el único que corrige o borra una revisión. Una revisión que ya creó remisiones de arreglo no se borra mientras existan esas remisiones. |
+| `produccion` | Registra calidad (con sus arreglos) y los recibos de arreglo. |
+| `bodega` | Registra calidad (con sus arreglos). Los recibos de arreglo los registra producción o el admin. |
+| `vendedor` | No ve calidad ni remisiones. |
+
+> Para quien programa: la revisión ya **no** se puede insertar directo en `inspecciones_calidad` (se quitó el
+> permiso): se guarda con `registrar_inspeccion(p jsonb, p_dias_arreglo int)`, para que un arreglo nunca quede sin
+> su remisión. `registrar_remision` acepta `arreglo` e `inspeccionId`; a las de arreglo no se les exige que el
+> proceso esté en la ruta ni que el tercero esté activo (lo fino lo valida el dominio en la app).
+
+---
+
 ## Paso 3. Crear los usuarios y darles su rol
 
 ### 3.1 Cerrar el registro libre (para que nadie de afuera se cree una cuenta)
@@ -148,8 +191,8 @@ select asignar_rol('vendedor1@correo.com', 'vendedor');
 | Rol | Qué puede hacer |
 |---|---|
 | `admin` | Todo: maestros (satélites, tarifas, referencias…), órdenes, envíos y recibos, calidad, ingresos, pagos y usuarios. Es el único que ve **tarifas y pagos**. |
-| `produccion` | Crear y editar órdenes de corte, cambiarlas de satélite, anularlas y registrar envíos y recibos con los terceros. **No ve tarifas ni pagos.** |
-| `bodega` | Registrar calidad (1ra / 2da) e ingresos a bodega. Ve las órdenes y los movimientos. |
+| `produccion` | Crear y editar órdenes de corte, cambiarlas de satélite, anularlas, registrar envíos y recibos con los terceros (también los de arreglo) y, desde 0005, registrar calidad. **No ve tarifas ni pagos.** |
+| `bodega` | Registrar calidad (1ra / 2da / arreglo / baja) e ingresos a bodega. Ve las órdenes y los movimientos. |
 | `vendedor` | Solo mirar órdenes de corte e ingresos a bodega. |
 
 **Para quitarle el acceso a alguien:** en **Authentication** → **Users**, clic en los tres puntos de esa persona →
@@ -219,11 +262,15 @@ sin nube (guarda los datos solo en ese navegador).
 Pruebas del SQL en un Postgres local (sin Supabase): `bash supabase/pruebas/correr.sh` (como un usuario que
 pueda crear bases, p. ej. `postgres`). Hace dos cosas:
 
-1. Base `df_migracion`: crea el esquema viejo (0001–0003), le mete datos **con bases**, corre 0004 (dos veces) y la
-   semilla, y revisa que todo quedó convertido (curva por talla, tela usada sumada, líneas sin base, colores).
-2. Base `df_prueba`: esquema completo + semilla, y comprueba consecutivos, reasignación, prefijos, roles, rollos,
-   kardex, consumo de tela, entrega de insumos, códigos de barras, que los costos solo los vea el admin, y que dos
-   personas a la vez no saquen el mismo código de orden, de rollo ni de barras.
+1. Base `df_migracion`: crea el esquema viejo (0001–0003), le mete datos **con bases**, corre 0004 y 0005 (dos veces
+   cada una) y la semilla, y revisa que todo quedó convertido (curva por talla, tela usada sumada, líneas sin base,
+   colores).
+2. Base `df_prueba`: esquema 0001–0004 + semilla, y comprueba consecutivos, reasignación, prefijos, roles, rollos,
+   kardex, consumo de tela, entrega de insumos, códigos de barras y que los costos solo los vea el admin. Después
+   corre 0005 **sobre esos datos** y prueba los arreglos (`pruebas_arreglos.sql`): una revisión con 2 arreglos crea 2
+   remisiones con números seguidos, si algo falla no queda nada, recibo de arreglo y permisos por rol.
+3. Concurrencia: que dos personas a la vez no saquen el mismo código de orden, de rollo, de barras ni número de
+   remisión (una revisión con arreglos mientras otro registra una remisión).
 
 ---
 
