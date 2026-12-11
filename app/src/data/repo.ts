@@ -48,6 +48,11 @@ export interface Repo {
    */
   registrarRemision(input: NuevaRemision): Promise<Remision>
   listarRemisiones(filtro?: { ordenCorteId?: string; terceroId?: string }): Promise<Remision[]>
+  /**
+   * Guarda la inspección. Por cada destino ARREGLO crea en la MISMA operación un ENVIO con `arreglo: true`,
+   * `inspeccionId`, el proceso y tercero del destino, sus líneas (talla+tono), fecha = la de la inspección y
+   * regreso estimado = fecha + DIAS_ARREGLO. Las bajas no mueven inventario: quedan para el cobro al responsable.
+   */
   registrarInspeccion(input: NuevaInspeccion): Promise<InspeccionCalidad>
   listarInspecciones(filtro?: { ordenCorteId?: string }): Promise<InspeccionCalidad[]>
   /**

@@ -19,6 +19,9 @@ confección (satélites), tintorería y acabados. Todo el texto de la app en esp
 7. El stock de telas e insumos es la suma del **kardex** (movimientos). Nunca se guarda un saldo suelto.
 8. Cada SKU recibe su **código de barras** (Code 128, serie 77000000001…) la primera vez que entra a bodega y nunca
    cambia. Los 1056 del catálogo de Kondory se respetan (`data/codigosCatalogo.ts`).
+9. En **calidad** cada prenda sale como **primera**, **segunda**, **arreglo** o **baja** (dañada). El arreglo vuelve al
+   tercero que la dañó con una remisión de arreglo (no se le paga otra vez) y al volver pasa otra vez por calidad.
+   La baja y lo que no devuelven se le **cobra al responsable a precio por mayor**. Solo primera y segunda reciben SKU.
 
 ## Arquitectura
 - `app/src/domain/` — reglas y cálculos PUROS (sin React, sin red). Todo probado con Vitest (`*.test.ts`).

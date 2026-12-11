@@ -286,6 +286,15 @@ export interface Remision {
   insumos?: InsumoEntregado[]
   /** Solo RECIBO: si el tercero declara que con esto cierra (lo que falte queda como faltante). */
   cierraEnvio?: boolean
+  /**
+   * Remisión de ARREGLO (v3): prendas que calidad devolvió al tercero que las dañó, y su regreso.
+   * No cuentan en el avance normal del proceso ni se pagan: el arreglo corre por cuenta del tercero.
+   * El ENVIO de arreglo lo crea el Repo al guardar la inspección; el RECIBO lo registra la UI.
+   * Lo que vuelve de arreglo queda otra vez pendiente de calidad.
+   */
+  arreglo?: boolean
+  /** Solo ENVIO de arreglo: inspección de calidad que lo originó. */
+  inspeccionId?: string
   observaciones?: string
   registradoPor: string
   creadoEn: FechaHora
@@ -308,9 +317,28 @@ export type MotivoRechazo =
 export interface LineaCalidad {
   talla: Talla
   tono: string
+  /** revisado = primera + segunda + arreglo + baja. */
   revisado: number
   primera: number // aprobadas
-  segunda: number // rechazadas
+  segunda: number // con defecto sin arreglo, se venden más baratas
+  /** Vuelven al tercero que las dañó para que las arregle (v3). */
+  arreglo?: number
+  /** Dañadas, no se pueden vender: se le cobran al responsable a precio por mayor (v3). */
+  baja?: number
+}
+
+/**
+ * Para dónde va lo que no pasó calidad (v3). Por cada talla+tono, la suma de los destinos ARREGLO = `arreglo`
+ * de la línea y la de los BAJA = `baja`.
+ */
+export interface DestinoCalidad {
+  tipo: 'ARREGLO' | 'BAJA'
+  /** Tercero responsable: a quién se le manda el arreglo / a quién se le cobra la baja. */
+  terceroId: string
+  /** Proceso donde se dañó (CONFECCION, TINTORERIA, GARRA o ACABADO). El arreglo va a ese proceso. */
+  proceso: Proceso
+  lineas: { talla: Talla; tono: string; cantidad: number }[]
+  motivo?: MotivoRechazo
 }
 
 export interface InspeccionCalidad {
@@ -322,6 +350,8 @@ export interface InspeccionCalidad {
   motivos: Partial<Record<MotivoRechazo, number>>
   /** Tercero responsable de la segunda (para cobrar / medir calidad por taller). */
   responsableId?: string
+  /** Arreglos y bajas por responsable (v3). */
+  destinos?: DestinoCalidad[]
   revisadoPor: string
   observaciones?: string
   creadoEn: FechaHora
@@ -486,10 +516,31 @@ export interface AvanceProceso {
   atrasado: boolean
 }
 
+/** Prendas de un lote que están en arreglo con un tercero (v3). */
+export interface AvanceArreglo {
+  terceroId: string
+  proceso: Proceso
+  enviado: number
+  recibido: number
+  /** De envíos de arreglo cerrados sin devolver todo: se cobra a precio por mayor. */
+  faltante: number
+  enPoder: number
+  fechaEstimadaRegreso?: Fecha
+  atrasado: boolean
+}
+
 export interface BalanceLote {
   ordenCorteId: string
   cortado: number
   procesos: AvanceProceso[]
+  /** v3: arreglos por tercero y proceso (solo los que tienen movimiento). */
+  arreglos: AvanceArreglo[]
+  /** v3: prendas en poder de terceros por arreglo (Σ arreglos.enPoder). */
+  enArreglo: number
+  /** v3: marcadas en calidad para arreglo y aún sin remisión de envío (normalmente 0: el Repo la crea sola). */
+  arregloPorEnviar: number
+  /** v3: dañadas (bajas) en calidad. */
+  bajas: number
   pendienteCalidad: number
   primera: number
   segunda: number
@@ -497,10 +548,13 @@ export interface BalanceLote {
   faltanteTotal: number
   estado: EstadoLote
   /** Dónde está la mayoría de las prendas ahora. */
-  etapaActual: Proceso | 'CORTE' | 'CALIDAD' | 'BODEGA'
+  etapaActual: Proceso | 'CORTE' | 'CALIDAD' | 'ARREGLO' | 'BODEGA'
 }
 
 export interface ErrorValidacion {
   campo: string
   mensaje: string
 }
+
+/** Días que normalmente se demora un arreglo (regreso estimado del ENVIO de arreglo). */
+export const DIAS_ARREGLO = 5

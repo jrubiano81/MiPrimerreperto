@@ -39,6 +39,7 @@ ETIQUETAS para la TSC          → impresión directa (driver) o archivo TSPL (.
 | 1. Producción (piloto local) | Maestros (satélites con prefijo, tintorerías, acabados, referencias, tonos, telas); orden de corte con consecutivo por satélite; envíos y recibos por etapa con validaciones; calidad; ingreso a bodega; tablero por satélite; reportes (cortes por satélite, tintorería primarios/secundarios); liquidación a terceros; impresión de orden y rótulo de lote | Listo para piloto (modo local) |
 | 2. Nube y usuarios | Base de datos Supabase, consecutivo atómico en SQL, roles (admin, corte, bodega, vendedor), despliegue web, copia de seguridad | Base de datos lista y probada; falta pantalla de ingreso con usuario y crear la cuenta en Supabase |
 | 1b. Referencias e inventario de materiales | Se quitan las bases. Ficha técnica por referencia; inventario de telas por rollo (ancho promedio) e insumos con kardex; insumos de cada orden calculados solos y descontados al entregar; eficiencia de corte; producto terminado por SKU y bodega; códigos de barras automáticos y etiquetas para la TSC | Listo para piloto (modo local); nube lista y probada en Postgres local |
+| 1c. Arreglos en calidad | Calidad con primera / segunda / arreglo / baja; remisión de arreglo automática al responsable; recibo de arreglo y re-inspección; cobro de bajas y faltantes a precio por mayor en la liquidación | En construcción (dic 2026) |
 | 3. Ventas | POS móvil en el Madrugón con lector por cámara, comprobante por WhatsApp, traslados entre bodegas, precios por cantidad | Siguiente |
 | 4. Costos y margen | Costo real por lote vs estándar, margen por referencia, compras sugeridas | Después |
 
@@ -71,6 +72,13 @@ ETIQUETAS para la TSC          → impresión directa (driver) o archivo TSPL (.
 - Lo recibido con defecto sigue al siguiente paso; se decide en calidad.
 - Si el taller "cierra la entrega", lo que no devolvió queda como faltante para reclamar.
 - Acabados quedó con tarifa $0 hasta saber el taller y el precio.
+
+## Punto de venta — lo que dijo Julián (dic 2026)
+- Señal en el Madrugón: a veces sí, a veces no → el POS debe funcionar SIN internet y sincronizar después.
+- Pagos: efectivo, Nequi, Daviplata y llave (Bre-B). Crédito solo a unos pocos mayoristas (cartera por cliente).
+- Precio por mayor: desde una curva completa de una referencia o desde 5 prendas.
+- Arreglos: el satélite y la tintorería tienen que arreglar; si no, se les cobra a precio por mayor. Las dañadas se le
+  cobran al responsable.
 
 ## Preguntas abiertas (para Julián)
 1. **Impresora TSC**: modelo exacto (TE200, TE210, TTP-244…), tamaño de la etiqueta en mm, cuántas por fila, si
