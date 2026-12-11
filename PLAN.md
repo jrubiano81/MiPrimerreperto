@@ -39,7 +39,7 @@ ETIQUETAS para la TSC          → impresión directa (driver) o archivo TSPL (.
 | 1. Producción (piloto local) | Maestros (satélites con prefijo, tintorerías, acabados, referencias, tonos, telas); orden de corte con consecutivo por satélite; envíos y recibos por etapa con validaciones; calidad; ingreso a bodega; tablero por satélite; reportes (cortes por satélite, tintorería primarios/secundarios); liquidación a terceros; impresión de orden y rótulo de lote | Listo para piloto (modo local) |
 | 2. Nube y usuarios | Base de datos Supabase, consecutivo atómico en SQL, roles (admin, corte, bodega, vendedor), despliegue web, copia de seguridad | Base de datos lista y probada; falta pantalla de ingreso con usuario y crear la cuenta en Supabase |
 | 1b. Referencias e inventario de materiales | Se quitan las bases. Ficha técnica por referencia; inventario de telas por rollo (ancho promedio) e insumos con kardex; insumos de cada orden calculados solos y descontados al entregar; eficiencia de corte; producto terminado por SKU y bodega; códigos de barras automáticos y etiquetas para la TSC | Listo para piloto (modo local); nube lista y probada en Postgres local |
-| 1c. Arreglos en calidad | Calidad con primera / segunda / arreglo / baja; remisión de arreglo automática al responsable; recibo de arreglo y re-inspección; cobro de bajas y faltantes a precio por mayor en la liquidación | En construcción (dic 2026) |
+| 1c. Arreglos en calidad | Calidad con primera / segunda / arreglo / baja; remisión de arreglo automática al responsable; recibo de arreglo y re-inspección; cobro de bajas y faltantes a precio por mayor en la liquidación | Listo para piloto (modo local); nube probada en Postgres local |
 | 3. Ventas | POS móvil en el Madrugón con lector por cámara, comprobante por WhatsApp, traslados entre bodegas, precios por cantidad | Siguiente |
 | 4. Costos y margen | Costo real por lote vs estándar, margen por referencia, compras sugeridas | Después |
 
@@ -65,6 +65,10 @@ ETIQUETAS para la TSC          → impresión directa (driver) o archivo TSPL (.
   en la mesa y el sistema todavía le ve metros, el botón "Se acabó" deja esa diferencia como faltante del proveedor.
 - Códigos de barras: se respetan los 1056 del catálogo de Kondory; los SKUs nuevos siguen desde 77000001057. La
   segunda tiene su propio SKU (`-2DA`) y su propio código.
+- Calidad: cada prenda sale como primera, segunda, arreglo o dañada. El arreglo va al tercero que la dañó con remisión
+  automática, no se paga, y al volver se revisa otra vez. Dañadas, faltantes y lo que no devuelven de arreglo se cobran
+  al responsable a precio por mayor (los faltantes normales también: POR CONFIRMAR con Julián).
+- Por defecto, arreglos por costura/garra/botón/cremallera/talla van al satélite; por tono/mancha, a la tintorería.
 - Etiqueta por defecto 50×25 mm, 1 columna, 203 dpi (todo configurable en la pantalla de etiquetas).
 - Después de WA999 sigue WA1000; un código nunca se repite, ni anulado.
 - Cambiar de satélite solo antes del primer envío a confección: la orden vieja queda anulada y la nueva toma el siguiente código del nuevo satélite.

@@ -101,9 +101,10 @@ function DetalleLote({ datos, orden }: { datos: Datos; orden: OrdenCorte }) {
         <LineaTiempo orden={orden} datos={datos} balance={balance} est={est} anulada={anulada} />
       </div>
 
-      {est.bajasPorTercero.length + balance.arreglos.filter((a) => a.faltante > 0).length > 0 && (
+      {est.bajasPorTercero.length + balance.arreglos.filter((a) => a.faltante > 0).length
+        + balance.procesos.filter((p) => p.faltante > 0 && p.terceroId).length > 0 && (
         <div className="panel">
-          <h2 style={{ marginTop: 0 }}>Dañadas y cobros</h2>
+          <h2 style={{ marginTop: 0 }}>Cobros a terceros</h2>
           <Cobros datos={datos} orden={orden} balance={balance} est={est} />
         </div>
       )}
@@ -295,7 +296,7 @@ function LineaTiempo(props: { orden: OrdenCorte; datos: Datos; balance: BalanceL
 
 // ---------- Dañadas y cobros ----------
 
-/** Lo que se le cobra a cada tercero a precio por mayor: dañadas en calidad y lo que no devolvió de arreglo. */
+/** Lo que se le cobra a cada tercero a precio por mayor: dañadas, faltantes y lo que no devolvió de arreglo. */
 function Cobros(props: { datos: Datos; orden: OrdenCorte; balance: BalanceLote; est: EstadoLote }) {
   const { datos, orden, balance, est } = props
   const m = datos.maestros
@@ -304,6 +305,11 @@ function Cobros(props: { datos: Datos; orden: OrdenCorte; balance: BalanceLote; 
     ...est.bajasPorTercero.map((b) => ({
       key: `b${b.proceso}|${b.terceroId}`, terceroId: b.terceroId, proceso: b.proceso, cantidad: b.cantidad,
       que: `Dañadas${b.motivos.length ? ` (${b.motivos.map(nombreMotivo).join(', ')})` : ''}`,
+    })),
+    // Faltantes normales (envíos cerrados sin devolver todo): también se cobran a precio por mayor, como en Pagos.
+    ...balance.procesos.filter((p) => p.faltante > 0 && p.terceroId).map((p) => ({
+      key: `f${p.proceso}|${p.terceroId}`, terceroId: p.terceroId!, proceso: p.proceso, cantidad: p.faltante,
+      que: 'Faltante (no lo devolvió)',
     })),
     ...balance.arreglos.filter((a) => a.faltante > 0).map((a) => ({
       key: `a${a.proceso}|${a.terceroId}`, terceroId: a.terceroId, proceso: a.proceso, cantidad: a.faltante,
