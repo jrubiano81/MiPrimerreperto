@@ -371,3 +371,105 @@ export function entradaDeRollo(r: RolloTela): MovimientoMaterial {
     fecha: r.fechaEntrada,
   })
 }
+
+// ---------- Caso v3: lote de 400 con arreglos y bajas ----------
+//
+// WA020 Skinny (precio por mayor $42.000): 10:200 y 12:200 = 400. Confección WA → tintorería California (10 en ME,
+// 12 en MO) → acabados. Vuelven las 400.
+// Calidad 1 (1 dic): 340 primera, 12 segunda, 25 arreglo del satélite, 15 arreglo de tintorería, 8 bajas
+//   (5 de WA, 3 de California) → 340 + 25 + 15 + 12 + 8 = 400. El Repo crea los dos ENVIOS de arreglo.
+// Ingreso 1 (2 dic): las 340 de primera y 12 de segunda.
+// California devuelve sus 15 arreglos (4 dic, cierra) → Calidad 2 (5 dic): 14 primera, 1 segunda.
+// WA devuelve 22 de 25 (8 dic, cierra): faltan 3 de la 12 MO → Calidad 3 (9 dic): 21 primera, 1 baja (WA).
+// Ingreso 2 (10 dic): 35 primera, 1 segunda.
+// Final: primera 375 + segunda 13 + bajas 9 + faltante 3 = 400 → TERMINADO.
+
+export const ORDEN_400: OrdenCorte = {
+  ...ORDEN_WA001,
+  id: 'orden-wa020',
+  numero: 20,
+  consecutivoSatelite: 20,
+  codigoSatelite: 'WA020',
+  descripcion: 'Skinny azul, lote de 400',
+  curva: { '10': 200, '12': 200 },
+  telaUsada: 400,
+  insumosRequeridos: undefined,
+}
+
+const c400 = { ordenCorteId: ORDEN_400.id, registradoPor: 'julian' }
+const L400 = () => lineas(['10', 200, 'ME'], ['12', 200, 'MO'])
+
+export const REMISIONES_400: Remision[] = [
+  { ...c400, id: 'r400-1', numero: 401, tipo: 'ENVIO', proceso: 'CONFECCION', terceroId: ID.WA, fecha: '2026-11-03', fechaEstimadaRegreso: '2026-11-20', creadoEn: '2026-11-03T09:00:00-05:00', lineas: lineas(['10', 200], ['12', 200]) },
+  { ...c400, id: 'r400-2', numero: 402, tipo: 'RECIBO', proceso: 'CONFECCION', terceroId: ID.WA, fecha: '2026-11-18', cierraEnvio: true, creadoEn: '2026-11-18T09:00:00-05:00', lineas: lineas(['10', 200], ['12', 200]) },
+  { ...c400, id: 'r400-3', numero: 403, tipo: 'ENVIO', proceso: 'TINTORERIA', terceroId: ID.CALIFORNIA, fecha: '2026-11-19', fechaEstimadaRegreso: '2026-11-25', creadoEn: '2026-11-19T09:00:00-05:00', lineas: L400() },
+  { ...c400, id: 'r400-4', numero: 404, tipo: 'RECIBO', proceso: 'TINTORERIA', terceroId: ID.CALIFORNIA, fecha: '2026-11-24', cierraEnvio: true, creadoEn: '2026-11-24T09:00:00-05:00', lineas: L400() },
+  { ...c400, id: 'r400-5', numero: 405, tipo: 'ENVIO', proceso: 'ACABADO', terceroId: ID.ACABADOS, fecha: '2026-11-25', fechaEstimadaRegreso: '2026-11-28', creadoEn: '2026-11-25T09:00:00-05:00', lineas: L400() },
+  { ...c400, id: 'r400-6', numero: 406, tipo: 'RECIBO', proceso: 'ACABADO', terceroId: ID.ACABADOS, fecha: '2026-11-28', cierraEnvio: true, creadoEn: '2026-11-28T09:00:00-05:00', lineas: L400() },
+  // Arreglos que crea el Repo al guardar la calidad 1 (regreso = fecha + DIAS_ARREGLO).
+  { ...c400, id: 'r400-7', numero: 407, tipo: 'ENVIO', proceso: 'CONFECCION', terceroId: ID.WA, fecha: '2026-12-01', fechaEstimadaRegreso: '2026-12-06', arreglo: true, inspeccionId: 'cal400-1', creadoEn: '2026-12-01T10:00:00-05:00', lineas: lineas(['10', 12, 'ME'], ['12', 13, 'MO']) },
+  { ...c400, id: 'r400-8', numero: 408, tipo: 'ENVIO', proceso: 'TINTORERIA', terceroId: ID.CALIFORNIA, fecha: '2026-12-01', fechaEstimadaRegreso: '2026-12-06', arreglo: true, inspeccionId: 'cal400-1', creadoEn: '2026-12-01T10:00:00-05:00', lineas: lineas(['10', 8, 'ME'], ['12', 7, 'MO']) },
+  { ...c400, id: 'r400-9', numero: 409, tipo: 'RECIBO', proceso: 'TINTORERIA', terceroId: ID.CALIFORNIA, fecha: '2026-12-04', cierraEnvio: true, arreglo: true, creadoEn: '2026-12-04T09:00:00-05:00', lineas: lineas(['10', 8, 'ME'], ['12', 7, 'MO']) },
+  { ...c400, id: 'r400-10', numero: 410, tipo: 'RECIBO', proceso: 'CONFECCION', terceroId: ID.WA, fecha: '2026-12-08', cierraEnvio: true, arreglo: true, creadoEn: '2026-12-08T09:00:00-05:00', observaciones: 'Faltan 3 de la 12 MO.', lineas: lineas(['10', 12, 'ME'], ['12', 10, 'MO']) },
+]
+
+export const INSPECCIONES_400: InspeccionCalidad[] = [
+  {
+    id: 'cal400-1', ordenCorteId: ORDEN_400.id, fecha: '2026-12-01', responsableId: ID.WA, revisadoPor: 'Julián Rubiano',
+    creadoEn: '2026-12-01T10:00:00-05:00',
+    motivos: { COSTURA: 30, MANCHA: 12, TONO: 18 },
+    lineas: [
+      { talla: '10', tono: 'ME', revisado: 200, primera: 170, segunda: 6, arreglo: 20, baja: 4 },
+      { talla: '12', tono: 'MO', revisado: 200, primera: 170, segunda: 6, arreglo: 20, baja: 4 },
+    ],
+    destinos: [
+      { tipo: 'ARREGLO', terceroId: ID.WA, proceso: 'CONFECCION', motivo: 'COSTURA', lineas: [{ talla: '10', tono: 'ME', cantidad: 12 }, { talla: '12', tono: 'MO', cantidad: 13 }] },
+      { tipo: 'ARREGLO', terceroId: ID.CALIFORNIA, proceso: 'TINTORERIA', motivo: 'TONO', lineas: [{ talla: '10', tono: 'ME', cantidad: 8 }, { talla: '12', tono: 'MO', cantidad: 7 }] },
+      { tipo: 'BAJA', terceroId: ID.WA, proceso: 'CONFECCION', lineas: [{ talla: '10', tono: 'ME', cantidad: 3 }, { talla: '12', tono: 'MO', cantidad: 2 }] },
+      { tipo: 'BAJA', terceroId: ID.CALIFORNIA, proceso: 'TINTORERIA', lineas: [{ talla: '10', tono: 'ME', cantidad: 1 }, { talla: '12', tono: 'MO', cantidad: 2 }] },
+    ],
+  },
+  {
+    id: 'cal400-2', ordenCorteId: ORDEN_400.id, fecha: '2026-12-05', revisadoPor: 'Julián Rubiano', creadoEn: '2026-12-05T10:00:00-05:00',
+    motivos: { TONO: 1 },
+    lineas: [
+      { talla: '10', tono: 'ME', revisado: 8, primera: 8, segunda: 0, arreglo: 0, baja: 0 },
+      { talla: '12', tono: 'MO', revisado: 7, primera: 6, segunda: 1, arreglo: 0, baja: 0 },
+    ],
+  },
+  {
+    id: 'cal400-3', ordenCorteId: ORDEN_400.id, fecha: '2026-12-09', revisadoPor: 'Julián Rubiano', creadoEn: '2026-12-09T10:00:00-05:00',
+    motivos: { COSTURA: 1 },
+    lineas: [
+      { talla: '10', tono: 'ME', revisado: 12, primera: 11, segunda: 0, arreglo: 0, baja: 1 },
+      { talla: '12', tono: 'MO', revisado: 10, primera: 10, segunda: 0, arreglo: 0, baja: 0 },
+    ],
+    destinos: [{ tipo: 'BAJA', terceroId: ID.WA, proceso: 'CONFECCION', motivo: 'COSTURA', lineas: [{ talla: '10', tono: 'ME', cantidad: 1 }] }],
+  },
+]
+
+export const INGRESOS_400: IngresoBodega[] = [
+  {
+    id: 'ing400-1', ordenCorteId: ORDEN_400.id, fecha: '2026-12-02', bodega: 'BODEGA', registradoPor: 'julian', creadoEn: '2026-12-02T11:00:00-05:00',
+    lineas: [
+      { talla: '10', tono: 'ME', cantidad: 170, calidad: 'PRIMERA' },
+      { talla: '10', tono: 'ME', cantidad: 6, calidad: 'SEGUNDA' },
+      { talla: '12', tono: 'MO', cantidad: 170, calidad: 'PRIMERA' },
+      { talla: '12', tono: 'MO', cantidad: 6, calidad: 'SEGUNDA' },
+    ],
+  },
+  {
+    id: 'ing400-2', ordenCorteId: ORDEN_400.id, fecha: '2026-12-10', bodega: 'BODEGA', registradoPor: 'julian', creadoEn: '2026-12-10T11:00:00-05:00',
+    lineas: [
+      { talla: '10', tono: 'ME', cantidad: 19, calidad: 'PRIMERA' },
+      { talla: '12', tono: 'MO', cantidad: 16, calidad: 'PRIMERA' },
+      { talla: '12', tono: 'MO', cantidad: 1, calidad: 'SEGUNDA' },
+    ],
+  },
+]
+
+/** Copia del caso de 400 hasta cierta fecha (incluida): remisiones, inspecciones e ingresos con fecha ≤ `hasta`. */
+export function lote400(hasta: string = '2026-12-31') {
+  const hastaF = <T extends { fecha: string }>(xs: T[]) => structuredClone(xs.filter((x) => x.fecha <= hasta))
+  return { orden: ORDEN_400, remisiones: hastaF(REMISIONES_400), inspecciones: hastaF(INSPECCIONES_400), ingresos: hastaF(INGRESOS_400) }
+}

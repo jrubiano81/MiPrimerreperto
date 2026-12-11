@@ -1,6 +1,8 @@
 #!/usr/bin/env bash
 # Corre migraciones + semilla + pruebas en un Postgres LOCAL. Uso: bash supabase/pruebas/correr.sh
 # (como un usuario que pueda crear bases, p. ej. postgres). Crea y borra las bases df_migracion y df_prueba.
+# En df_prueba, 0005 se aplica DESPUÉS de las pruebas v2 (como en la nube, sobre datos existentes); antes se borran las
+# tablas temporales que usan el tipo de fila de remisiones (0005 le agrega columnas).
 set -euo pipefail
 cd "$(dirname "$0")/.."
 PSQL="psql -X -q -v ON_ERROR_STOP=1"
@@ -24,6 +26,7 @@ $PSQL -d df_prueba \
   -f migrations/0004_inventario.sql \
   -f seed.sql \
   -f pruebas/ayudantes.sql -f pruebas/pruebas.sql -f pruebas/pruebas_inventario.sql \
+  -c 'drop table r, rr, rr2, rr3' \
   -f migrations/0005_arreglos.sql \
   -f pruebas/pruebas_arreglos.sql
 

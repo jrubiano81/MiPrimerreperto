@@ -56,7 +56,7 @@ select pg_temp.igual(
   '[{"talla":"08","tono":"MO","cantidad":1}]'::jsonb, 'las líneas en 0 no van en la remisión');
 select pg_temp.igual(
   (select observaciones from remisiones where inspeccion_id = (select (fila).id from i5 where n = 1) and proceso = 'CONFECCION'),
-  'Arreglo por calidad · motivo: costura', 'observación del arreglo');
+  'Arreglo por costura (3 prendas) devuelto por calidad.', 'observación del arreglo (igual que el repo local)');
 
 -- Si algo falla, no queda NADA (ni la inspección ni el primer arreglo) y no se gasta ningún número.
 create temp table antes2 as select (select count(*) from remisiones) as rem, (select count(*) from inspecciones_calidad) as insp,
@@ -85,10 +85,6 @@ select pg_temp.debe_fallar(format($$select registrar_inspeccion('{"ordenCorteId"
   "destinos":[{"tipo":"BAJA","terceroId":"no-existe","proceso":"CONFECCION","lineas":[{"talla":"06","tono":"MO","cantidad":1}]}]}')$$,
   (select (fila).id from o where n = 20)), 'elija el tercero responsable');
 select pg_temp.debe_fallar(format($$select registrar_inspeccion('{"ordenCorteId":"%s","revisadoPor":"Bodega",
-  "lineas":[{"talla":"06","tono":"MO","revisado":1,"primera":0,"segunda":0,"arreglo":0,"baja":0}],
-  "destinos":[{"tipo":"ARREGLO","terceroId":"sat-wig","proceso":"CONFECCION","lineas":[{"talla":"06","tono":"MO","cantidad":0}]}]}')$$,
-  (select (fila).id from o where n = 20)), 'no tiene prendas');
-select pg_temp.debe_fallar(format($$select registrar_inspeccion('{"ordenCorteId":"%s","revisadoPor":"Bodega",
   "lineas":[{"talla":"06","tono":"MO","revisado":1.5,"primera":1.5,"segunda":0}]}')$$,
   (select (fila).id from o where n = 20)), 'números enteros');
 select pg_temp.debe_fallar(format($$select registrar_inspeccion('{"ordenCorteId":"%s","revisadoPor":" ",
@@ -104,6 +100,13 @@ insert into i5 select 2, registrar_inspeccion(jsonb_build_object(
   'ordenCorteId', (select (fila).id from o where n = 20), 'fecha', '2026-12-21', 'revisadoPor', 'Bodega',
   'lineas', '[{"talla":"06","tono":"MO","revisado":1,"primera":1,"segunda":0}]'::jsonb));
 select pg_temp.igual((select (fila).destinos from i5 where n = 2), '[]'::jsonb, 'sin destinos → lista vacía');
+-- Un destino de arreglo en 0 (o sin líneas) se guarda pero no crea remisión (igual que el repo local).
+insert into i5 select 4, registrar_inspeccion(jsonb_build_object(
+  'ordenCorteId', (select (fila).id from o where n = 20), 'fecha', '2026-12-21', 'revisadoPor', 'Bodega',
+  'lineas', '[{"talla":"06","tono":"MO","revisado":1,"primera":1,"segunda":0,"arreglo":0}]'::jsonb,
+  'destinos', '[{"tipo":"ARREGLO","terceroId":"sat-wig","proceso":"CONFECCION","lineas":[{"talla":"06","tono":"MO","cantidad":0}]},
+                {"tipo":"BAJA","terceroId":"sat-wig","proceso":"CONFECCION","lineas":[]}]'::jsonb));
+select pg_temp.igual((select jsonb_array_length((fila).destinos) from i5 where n = 4), 2, 'destinos en 0 se guardan');
 select pg_temp.igual((select count(*) from remisiones), (select rem from antes2), 'sin arreglos no se crean remisiones');
 -- El número que no se gastó en la falla sigue: el siguiente arreglo saca max + 1.
 insert into i5 select 3, registrar_inspeccion(jsonb_build_object(
@@ -120,7 +123,7 @@ select pg_temp.debe_fallar(format($$insert into inspecciones_calidad (orden_cort
   (select (fila).id from o where n = 20)), 'permission denied');
 select pg_temp.debe_fallar(format($$select registrar_remision('{"ordenCorteId":"%s","tipo":"RECIBO","proceso":"CONFECCION","terceroId":"sat-wig","arreglo":true,"lineas":[{"talla":"06","tono":"MO","cantidad":2}]}')$$,
   (select (fila).id from o where n = 20)), 'no tiene permiso');
-select pg_temp.igual((select count(*) from inspecciones_calidad where orden_corte_id = (select (fila).id from o where n = 20)), 3::bigint, 'bodega ve sus inspecciones');
+select pg_temp.igual((select count(*) from inspecciones_calidad where orden_corte_id = (select (fila).id from o where n = 20)), 4::bigint, 'bodega ve sus inspecciones');
 reset role;
 
 -- ---------- Como PRODUCCIÓN: recibo de arreglo, arreglo fuera de la ruta, calidad ----------
@@ -130,7 +133,7 @@ insert into r5 select 2, registrar_remision(jsonb_build_object('ordenCorteId', (
   'tipo','RECIBO','proceso','CONFECCION','terceroId','sat-wig','fecha','2026-12-24','arreglo',true,
   'lineas','[{"talla":"06","tono":"MO","cantidad":2}]'::jsonb, 'registradoPor','Julián'));
 select pg_temp.igual((select format('%s %s %s', (fila).tipo, (fila).arreglo, coalesce((fila).inspeccion_id, '-')) from r5 where n = 2),
-  'RECIBO true -', 'RECIBO de arreglo');
+  'RECIBO t -', 'RECIBO de arreglo');
 select pg_temp.debe_fallar(format($$select registrar_remision('{"ordenCorteId":"%s","tipo":"RECIBO","proceso":"CONFECCION","terceroId":"sat-wig","arreglo":true,"inspeccionId":"%s","lineas":[{"talla":"06","tono":"MO","cantidad":1}]}')$$,
   (select (fila).id from o where n = 20), (select (fila).id from i5 where n = 1)), 'Solo un ENVIO de arreglo');
 select pg_temp.debe_fallar(format($$select registrar_remision('{"ordenCorteId":"%s","tipo":"ENVIO","proceso":"CONFECCION","terceroId":"sat-wig","arreglo":true,"inspeccionId":"no-existe","lineas":[{"talla":"06","tono":"MO","cantidad":1}]}')$$,

@@ -1,10 +1,10 @@
 import { useMemo, useState } from 'react'
 import { Link } from 'react-router-dom'
-import { cobrosTercero } from '../../domain/liquidacion'
+import { calidadPorTercero } from '../../domain/reportes'
 import { PROCESOS, type EstadoLote, type Proceso } from '../../domain/types'
 import { fecha, money, NOMBRE_PROCESO, num } from '../format'
 import type { Datos } from '../hooks'
-import { calidadPorTerceroUi } from './calidadUi'
+import { arreglosAtrasadosPorTercero } from './calidadUi'
 import { AvisoCalculo, Barra, Rango } from './comunes'
 import {
   agruparPorOrden, calcularBalances, CHIP_ESTADO, descargarCSV, diasEntre, enRango, estadoDe, intentar, mapaTerceros,
@@ -61,24 +61,15 @@ export default function TabCumplimiento({ datos, hoyStr }: { datos: Datos; hoySt
     }
     const resumen = [...porTercero.values()].sort((a, b) => b.n - a.n)
 
-    // Calidad por tercero (v3): arreglos, dañadas y cobros. Aquí las fechas son las de calidad / del recibo.
-    let errorCalidad: string | null = null
-    const cal = calidadPorTerceroUi(datos.ordenes, datos.remisiones, datos.inspecciones, bal.porOrden,
-      { desde: desde || undefined, hasta: hasta || undefined })
-    const calidad = datos.maestros.terceros
-      .map((t) => {
-        const c = cal.get(t.id)
-        const liq = intentar(() => cobrosTercero(t.id, desde || undefined, hasta || undefined,
-          datos.ordenes, datos.remisiones, datos.inspecciones, datos.maestros))
-        if (!liq.ok) errorCalidad ??= liq.error
-        const cobros = liq.ok ? liq.v : []
-        const cobroFaltantes = cobros.filter((x) => x.tipo === 'FALTANTE').reduce((a, x) => a + x.subtotal, 0)
-        const cobroBajas = cobros.filter((x) => x.tipo === 'BAJA').reduce((a, x) => a + x.subtotal, 0)
-        return { t, c, cobroFaltantes, cobroBajas }
-      })
-      .filter(({ c, cobroFaltantes, cobroBajas }) =>
-        (c && (c.arreglos > 0 || c.bajas > 0 || c.enArreglo > 0)) || cobroFaltantes > 0 || cobroBajas > 0)
-      .sort((a, b) => (b.c?.arreglos ?? 0) - (a.c?.arreglos ?? 0) || (b.c?.bajas ?? 0) - (a.c?.bajas ?? 0))
+    // Calidad por tercero (v3): arreglos, dañadas, faltantes y cobros. Aquí las fechas son las de calidad / del recibo.
+    const cal = intentar(() => calidadPorTercero(datos.ordenes, datos.remisiones, datos.inspecciones, datos.maestros,
+      { desde: desde || undefined, hasta: hasta || undefined }))
+    const errorCalidad = cal.ok ? null : cal.error
+    const atraso = arreglosAtrasadosPorTercero(bal.porOrden)
+    const calidad = (cal.ok ? cal.v : [])
+      .filter((c) => c.arreglos > 0 || c.bajas > 0 || c.enArreglo > 0 || c.faltantes > 0 || c.cobros > 0)
+      .map((c) => ({ c, t: terceros.get(c.terceroId), atrasados: atraso.get(c.terceroId) ?? 0 }))
+      .sort((a, b) => b.c.arreglos - a.c.arreglos || b.c.bajas - a.c.bajas || b.c.cobros - a.c.cobros)
     return { error: bal.error ?? errorCalidad, conteo, abiertas, total: ordenes.length, filas, resumen, calidad }
   }, [datos, hoyStr, desde, hasta, proceso])
 
@@ -90,11 +81,10 @@ export default function TabCumplimiento({ datos, hoyStr }: { datos: Datos; hoySt
       f.enCurso ? (f.tarde ? 'Atrasado' : 'En curso') : f.tarde ? 'Tarde' : 'A tiempo']),
   ])
   const csvCalidad = () => descargarCSV(`calidad_terceros_${desde || 'inicio'}_a_${hasta || hoyStr}`, [
-    ['Tercero', 'Tipo', 'Revisadas', 'Arreglos', '% arreglos', 'Dañadas', '% dañadas', 'En arreglo hoy',
-      'Arreglos atrasados', 'Cobro faltantes', 'Cobro dañadas', 'Total cobros'],
-    ...r.calidad.map(({ t, c, cobroFaltantes, cobroBajas }) => [t.nombre, NOMBRE_TIPO[t.tipo], c?.revisadas ?? 0,
-      c?.arreglos ?? 0, c?.porcentajeArreglo ?? 0, c?.bajas ?? 0, c?.porcentajeBaja ?? 0, c?.enArreglo ?? 0,
-      c?.arreglosAtrasados ?? 0, cobroFaltantes, cobroBajas, cobroFaltantes + cobroBajas]),
+    ['Tercero', 'Tipo', 'Revisadas', 'Arreglos', '% arreglos', 'Dañadas', '% dañadas', 'Faltantes', 'En arreglo hoy',
+      'Arreglos atrasados', 'Cobros (faltantes + dañadas)'],
+    ...r.calidad.map(({ c, atrasados }) => [c.nombre, NOMBRE_TIPO[c.tipo], c.revisado, c.arreglos, c.porcentajeArreglo,
+      c.bajas, c.porcentajeBaja, c.faltantes, c.enArreglo, atrasados, c.cobros]),
   ])
 
   return (
@@ -168,26 +158,26 @@ export default function TabCumplimiento({ datos, hoyStr }: { datos: Datos; hoySt
             <thead>
               <tr>
                 <th>Tercero</th><th className="n">Revisadas</th><th className="n">Arreglos</th><th className="n">%</th>
-                <th className="n">Dañadas</th><th className="n">%</th><th className="n">En arreglo hoy</th><th className="n">Cobros</th>
+                <th className="n">Dañadas</th><th className="n">%</th><th className="n">Faltantes</th><th className="n">En arreglo hoy</th>
+                <th className="n">Cobros</th>
               </tr>
             </thead>
             <tbody>
-              {r.calidad.length === 0 && <tr><td colSpan={8} className={s.sinDatos}>Sin arreglos ni dañadas en estas fechas.</td></tr>}
-              {r.calidad.map(({ t, c, cobroFaltantes, cobroBajas }, i) => (
-                <tr key={t.id}>
+              {r.calidad.length === 0 && <tr><td colSpan={9} className={s.sinDatos}>Sin arreglos ni dañadas en estas fechas.</td></tr>}
+              {r.calidad.map(({ c, t, atrasados }, i) => (
+                <tr key={c.terceroId}>
                   <td>
-                    {t.prefijo && <span className="codigo">{t.prefijo} </span>}{t.nombre}
-                    {i === 0 && (c?.arreglos ?? 0) > 0 && <> <span className="chip bad">Más arreglos</span></>}
+                    {t?.prefijo && <span className="codigo">{t.prefijo} </span>}{c.nombre}
+                    {i === 0 && c.arreglos > 0 && <> <span className="chip bad">Más arreglos</span></>}
                   </td>
-                  <td className="n">{num(c?.revisadas ?? 0)}</td>
-                  <td className="n">{num(c?.arreglos ?? 0)}</td>
-                  <td className="n">{c && c.revisadas > 0 ? pct(c.porcentajeArreglo) : '—'}</td>
-                  <td className="n">{num(c?.bajas ?? 0)}</td>
-                  <td className="n">{c && c.revisadas > 0 ? pct(c.porcentajeBaja) : '—'}</td>
-                  <td className="n">
-                    {(c?.arreglosAtrasados ?? 0) > 0 ? <span className="chip bad">{num(c?.enArreglo ?? 0)}</span> : num(c?.enArreglo ?? 0)}
-                  </td>
-                  <td className="n" title={`Faltantes ${money(cobroFaltantes)} · Dañadas ${money(cobroBajas)}`}>{money(cobroFaltantes + cobroBajas)}</td>
+                  <td className="n">{num(c.revisado)}</td>
+                  <td className="n">{num(c.arreglos)}</td>
+                  <td className="n">{c.revisado > 0 ? pct(c.porcentajeArreglo) : '—'}</td>
+                  <td className="n">{num(c.bajas)}</td>
+                  <td className="n">{c.revisado > 0 ? pct(c.porcentajeBaja) : '—'}</td>
+                  <td className="n">{num(c.faltantes)}</td>
+                  <td className="n">{atrasados > 0 ? <span className="chip bad">{num(c.enArreglo)}</span> : num(c.enArreglo)}</td>
+                  <td className="n">{money(c.cobros)}</td>
                 </tr>
               ))}
             </tbody>

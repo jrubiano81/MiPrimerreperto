@@ -5,19 +5,22 @@ import { RepoError } from '../../data/repo'
 import { formatearCodigoSatelite, siguienteConsecutivoSatelite } from '../../domain/consecutivo'
 import { puedeReasignarSatelite } from '../../domain/validaciones'
 import type { AvanceProceso, BalanceLote, OrdenCorte, Proceso, Talla } from '../../domain/types'
-import { fecha, hoy, NOMBRE_PROCESO, num } from '../format'
+import { fecha, hoy, money, NOMBRE_PROCESO, num } from '../format'
 import { useDatos, useUsuario, type Datos } from '../hooks'
 import ConsumoTela from '../cortes/ConsumoTela'
 import { insumosDelLote } from '../flujo/envio'
-import { agrupar, MOTIVOS, nombreBodega } from '../flujo/textos'
+import { agrupar, MOTIVOS, motivosArreglo, nombreBodega, nombreMotivo } from '../flujo/textos'
 import {
-  balanceSeguro, CHIP_ESTADO, clave, curvaTexto, estadoLote, etiquetaClave, linkWhatsApp, NOMBRE_ESTADO,
+  balanceSeguro, CHIP_ESTADO, clave, curvaTexto, diasAtraso, estadoLote, etiquetaClave, linkWhatsApp, NOMBRE_ESTADO,
   nombreTercero, nombreTono, sumaCurva, sumaMapa, tallasDe, type EstadoLote,
 } from '../flujo/estado'
 import s from '../flujo/flujo.module.css'
 
 const verboEnvio = (p: Proceso) => `Enviar a ${NOMBRE_PROCESO[p].toLowerCase()}`
 const verboRecibo = (p: Proceso) => `Recibir de ${NOMBRE_PROCESO[p].toLowerCase()}`
+const NOMBRE_ETAPA: Record<string, string> = {
+  ...NOMBRE_PROCESO, CORTE: 'Corte', CALIDAD: 'Calidad', ARREGLO: 'En arreglo', BODEGA: 'Bodega',
+}
 
 export default function Lote() {
   const { id } = useParams()
@@ -80,6 +83,11 @@ function DetalleLote({ datos, orden }: { datos: Datos; orden: OrdenCorte }) {
           <div><small>Satélite</small><b>{nombreTercero(m, orden.sateliteId)}</b></div>
           <div><small>Fecha</small><b>{fecha(orden.fechaCorte ?? orden.fecha)}</b></div>
           <div><small>Total cortado</small><b style={{ fontSize: 20 }}>{num(balance.cortado)}</b></div>
+          {!anulada && (
+            <div><small>Etapa</small><b style={{ color: balance.etapaActual === 'ARREGLO' ? 'var(--copper)' : undefined }}>
+              {NOMBRE_ETAPA[balance.etapaActual] ?? balance.etapaActual}
+            </b></div>
+          )}
           {balance.faltanteTotal > 0 && (
             <div><small>Faltante para reclamar</small><b style={{ color: 'var(--bad)', fontSize: 20 }}>{num(balance.faltanteTotal)}</b></div>
           )}
@@ -92,6 +100,13 @@ function DetalleLote({ datos, orden }: { datos: Datos; orden: OrdenCorte }) {
         {!deDomain && <p className="muted" style={{ marginTop: 0 }}>(Cálculo provisional mientras se termina el módulo de balance.)</p>}
         <LineaTiempo orden={orden} datos={datos} balance={balance} est={est} anulada={anulada} />
       </div>
+
+      {est.bajasPorTercero.length + balance.arreglos.filter((a) => a.faltante > 0).length > 0 && (
+        <div className="panel">
+          <h2 style={{ marginTop: 0 }}>Dañadas y cobros</h2>
+          <Cobros datos={datos} orden={orden} balance={balance} est={est} />
+        </div>
+      )}
 
       <div className="panel">
         <h2 style={{ marginTop: 0 }}>Curva cortada</h2>
@@ -187,7 +202,10 @@ function LineaTiempo(props: { orden: OrdenCorte; datos: Datos; balance: BalanceL
     )
   })
 
-  const revisado = balance.primera + balance.segunda
+  const revisado = balance.primera + balance.segunda + est.arreglo + balance.bajas
+  const hayArreglos = balance.arreglos.length > 0 || balance.arregloPorEnviar > 0
+  const volvioArreglo = balance.arreglos.reduce((a, x) => a + x.recibido, 0)
+  const hoyTxt = hoy()
   return (
     <ol className={s.linea}>
       {pasos}
@@ -199,16 +217,67 @@ function LineaTiempo(props: { orden: OrdenCorte; datos: Datos; balance: BalanceL
           <span>Por revisar <b>{num(balance.pendienteCalidad)}</b></span>
           <span style={{ color: 'var(--ok)' }}>1ra <b>{num(balance.primera)}</b></span>
           <span style={{ color: balance.segunda ? 'var(--bad)' : undefined }}>2da <b>{num(balance.segunda)}</b></span>
+          {est.arreglo > 0 && <span style={{ color: 'var(--copper)' }}>A arreglo <b>{num(est.arreglo)}</b></span>}
+          {balance.bajas > 0 && <span style={{ color: 'var(--bad)' }}>Dañadas <b>{num(balance.bajas)}</b></span>}
         </div>
+        {volvioArreglo > 0 && balance.pendienteCalidad > 0 && (
+          <p className="muted" style={{ margin: '0 0 8px' }}>Volvieron {num(volvioArreglo)} de arreglo: hay que revisarlas otra vez.</p>
+        )}
         {!anulada && (
           <div className={s.acciones}>
-            <Boton to={`${urlBase}/calidad`} activo={balance.pendienteCalidad > 0} principal>Revisar calidad</Boton>
+            <Boton to={`${urlBase}/calidad`} activo={balance.pendienteCalidad > 0} principal>
+              {balance.pendienteCalidad > 0 ? `Pasar a calidad (${num(balance.pendienteCalidad)})` : 'Pasar a calidad'}
+            </Boton>
           </div>
         )}
       </Paso>
+      {hayArreglos && (
+        <Paso
+          estado={balance.arreglos.some((a) => a.atrasado) ? 'atrasado' : balance.enArreglo + balance.arregloPorEnviar > 0 ? 'activo' : 'listo'}
+          titulo={<>
+            <span>{orden.ruta.length + 2}. Arreglos</span>
+            <span className="muted" style={{ fontWeight: 400 }}>vuelven a calidad · no se pagan</span>
+            {balance.arreglos.some((a) => a.atrasado) && <span className={s.atrasadoTxt}>ATRASADO</span>}
+          </>}
+        >
+          {balance.arregloPorEnviar > 0 && (
+            <p className={s.aviso} style={{ margin: '6px 0' }}>{num(balance.arregloPorEnviar)} marcadas para arreglo aún sin remisión de envío.</p>
+          )}
+          {balance.arreglos.map((a) => {
+            const key = `${a.proceso}|${a.terceroId}`
+            const mot = motivosArreglo(datos.inspecciones, orden.id, a.proceso, a.terceroId)
+            const atraso = a.enPoder > 0 ? diasAtraso(a.fechaEstimadaRegreso, hoyTxt) : 0
+            return (
+              <div key={key} style={{ borderTop: '1px solid var(--line)', padding: '8px 0' }}>
+                <div className={s.pasoTitulo} style={{ fontSize: 16 }}>
+                  <span>{nombreTercero(m, a.terceroId)}</span>
+                  <span className="muted" style={{ fontWeight: 400 }}>
+                    {NOMBRE_PROCESO[a.proceso]}{mot.length ? ` · ${mot.map(nombreMotivo).join(', ')}` : ''}
+                  </span>
+                  {a.atrasado && <span className={s.atrasadoTxt}>ATRASADO{atraso ? ` ${atraso} d` : ''}</span>}
+                </div>
+                <div className={s.cifras}>
+                  <span>Enviado <b>{num(a.enviado)}</b></span>
+                  <span>Devuelto <b>{num(a.recibido)}</b></span>
+                  <span>En poder <b>{num(a.enPoder)}</b></span>
+                  {a.faltante > 0 && <span style={{ color: 'var(--bad)' }}>Faltante <b>{num(a.faltante)}</b> (se cobra)</span>}
+                  {a.fechaEstimadaRegreso && a.enPoder > 0 && (
+                    <span style={{ color: a.atrasado ? 'var(--bad)' : undefined }}>Debía volver {fecha(a.fechaEstimadaRegreso)}</span>
+                  )}
+                </div>
+                {!anulada && a.enPoder > 0 && (
+                  <div className={s.acciones}>
+                    <Boton to={`${urlBase}/arreglo?de=${encodeURIComponent(key)}`} activo principal>Recibir arreglo</Boton>
+                  </div>
+                )}
+              </div>
+            )
+          })}
+        </Paso>
+      )}
       <Paso
         estado={pendIngreso > 0 ? 'activo' : balance.ingresado > 0 ? 'listo' : 'pend'}
-        titulo={<span>{orden.ruta.length + 2}. Bodega</span>}
+        titulo={<span>{orden.ruta.length + (hayArreglos ? 3 : 2)}. Bodega</span>}
       >
         <div className={s.cifras}>
           <span>Ingresado <b>{num(balance.ingresado)}</b></span>
@@ -221,6 +290,48 @@ function LineaTiempo(props: { orden: OrdenCorte; datos: Datos; balance: BalanceL
         )}
       </Paso>
     </ol>
+  )
+}
+
+// ---------- Dañadas y cobros ----------
+
+/** Lo que se le cobra a cada tercero a precio por mayor: dañadas en calidad y lo que no devolvió de arreglo. */
+function Cobros(props: { datos: Datos; orden: OrdenCorte; balance: BalanceLote; est: EstadoLote }) {
+  const { datos, orden, balance, est } = props
+  const m = datos.maestros
+  const pm = m.referencias.find((r) => r.cod === orden.referenciaCod)?.precioMayor ?? 0
+  const filas = [
+    ...est.bajasPorTercero.map((b) => ({
+      key: `b${b.proceso}|${b.terceroId}`, terceroId: b.terceroId, proceso: b.proceso, cantidad: b.cantidad,
+      que: `Dañadas${b.motivos.length ? ` (${b.motivos.map(nombreMotivo).join(', ')})` : ''}`,
+    })),
+    ...balance.arreglos.filter((a) => a.faltante > 0).map((a) => ({
+      key: `a${a.proceso}|${a.terceroId}`, terceroId: a.terceroId, proceso: a.proceso, cantidad: a.faltante,
+      que: 'No devolvió del arreglo',
+    })),
+  ]
+  const total = filas.reduce((a, f) => a + f.cantidad, 0)
+  return (
+    <>
+      <div className="scroll">
+        <table>
+          <thead><tr><th>Responsable</th><th>Qué</th><th className="n">Prendas</th><th className="n">Cobro</th></tr></thead>
+          <tbody>
+            {filas.map((f) => (
+              <tr key={f.key}>
+                <td>{nombreTercero(m, f.terceroId)}<br /><span className="muted" style={{ fontSize: 13 }}>{NOMBRE_PROCESO[f.proceso]}</span></td>
+                <td>{f.que}</td>
+                <td className="n">{num(f.cantidad)}</td>
+                <td className="n" style={{ color: 'var(--bad)', fontWeight: 800 }}>{pm ? money(f.cantidad * pm) : '—'}</td>
+              </tr>
+            ))}
+          </tbody>
+        </table>
+      </div>
+      <p style={{ margin: '8px 0 0' }}>
+        Total a cobrar: <b>{num(total)}</b> prendas{pm ? <> × {money(pm)} (precio por mayor) = <b style={{ color: 'var(--bad)' }}>{money(total * pm)}</b></> : ' (la referencia no tiene precio por mayor)'}
+      </p>
+    </>
   )
 }
 
@@ -304,6 +415,14 @@ function textoLote(datos: Datos, orden: OrdenCorte, balance: BalanceLote, tallas
   if (balance.pendienteCalidad || balance.primera || balance.segunda) {
     l.push(`Calidad: 1ra ${balance.primera} · 2da ${balance.segunda} · por revisar ${balance.pendienteCalidad}`)
   }
+  for (const a of balance.arreglos) {
+    let t = `Arreglo ${NOMBRE_PROCESO[a.proceso].toLowerCase()} (${nombreTercero(m, a.terceroId)}): enviado ${a.enviado}, devuelto ${a.recibido}`
+    if (a.enPoder) t += `, en poder ${a.enPoder}`
+    if (a.faltante) t += `, faltante ${a.faltante} (se cobra)`
+    if (a.atrasado) t += ' — ATRASADO'
+    l.push(t)
+  }
+  if (balance.bajas) l.push(`Dañadas: ${balance.bajas} (se cobran al responsable)`)
   if (balance.ingresado) l.push(`Bodega: ingresado ${balance.ingresado}`)
   if (orden.anulada) l.push('', `ANULADA: ${orden.anulada.motivo}`)
   return l.join('\n')
@@ -493,12 +612,12 @@ function Historial(props: { datos: Datos; orden: OrdenCorte; tallas: Talla[] }) 
       nodo: (
         <details>
           <summary>
-            <span className={envio ? 'chip cu' : 'chip ok'}>{envio ? 'Envío' : 'Recibo'}</span>
+            <span className={envio ? 'chip cu' : 'chip ok'}>{r.arreglo ? (envio ? 'Arreglo: envío' : 'Arreglo: recibo') : envio ? 'Envío' : 'Recibo'}</span>
             <b>{NOMBRE_PROCESO[r.proceso]}</b>
             <span>{envio ? 'a' : 'de'} {nombreTercero(m, r.terceroId)}</span>
             <b>{num(buenas)}{def ? ` + ${num(def)} def.` : ''}</b>
             <span className="muted">{fecha(r.fecha)} · N° {r.numero}</span>
-            {r.cierraEnvio && <span className="chip bad">Cierra entrega</span>}
+            {r.cierraEnvio && <span className="chip bad">{r.arreglo ? 'Cierra arreglo' : 'Cierra entrega'}</span>}
           </summary>
           <div style={{ paddingTop: 8 }}>
             <CurvaGrid tallas={tallas} soloLectura valores={valores}
@@ -525,6 +644,8 @@ function Historial(props: { datos: Datos; orden: OrdenCorte; tallas: Talla[] }) 
   for (const i of datos.inspecciones.filter((x) => x.ordenCorteId === orden.id)) {
     const p = i.lineas.reduce((a, l) => a + l.primera, 0)
     const sg = i.lineas.reduce((a, l) => a + l.segunda, 0)
+    const ar = i.lineas.reduce((a, l) => a + (l.arreglo ?? 0), 0)
+    const bj = i.lineas.reduce((a, l) => a + (l.baja ?? 0), 0)
     const mot = MOTIVOS.filter(([c]) => (i.motivos[c] ?? 0) > 0)
     items.push({
       cuando: i.creadoEn || i.fecha, key: `i${i.id}`,
@@ -532,7 +653,7 @@ function Historial(props: { datos: Datos; orden: OrdenCorte; tallas: Talla[] }) 
         <details>
           <summary>
             <span className="chip">Calidad</span>
-            <span>1ra <b>{num(p)}</b> · 2da <b>{num(sg)}</b></span>
+            <span>1ra <b>{num(p)}</b> · 2da <b>{num(sg)}</b>{ar > 0 && <> · arreglo <b>{num(ar)}</b></>}{bj > 0 && <> · dañadas <b>{num(bj)}</b></>}</span>
             <span className="muted">{fecha(i.fecha)}</span>
           </summary>
           <div style={{ paddingTop: 8 }}>
@@ -545,7 +666,16 @@ function Historial(props: { datos: Datos; orden: OrdenCorte; tallas: Talla[] }) 
               return <CurvaGrid tallas={tallas} soloLectura valores={valores} filas={[...filas, ...filasS]} />
             })()}
             {mot.length > 0 && <p style={{ margin: '8px 0 0' }}>Motivos: {mot.map(([c, n]) => `${n} ${i.motivos[c]}`).join(' · ')}</p>}
-            {i.responsableId && <p style={{ margin: '8px 0 0' }}>Responsable: {nombreTercero(m, i.responsableId)}</p>}
+            {i.responsableId && <p style={{ margin: '8px 0 0' }}>Responsable de la segunda: {nombreTercero(m, i.responsableId)}</p>}
+            {(i.destinos ?? []).map((d, j) => {
+              const n = d.lineas.reduce((a, l) => a + l.cantidad, 0)
+              return (
+                <p key={j} style={{ margin: '8px 0 0', color: d.tipo === 'BAJA' ? 'var(--bad)' : undefined }}>
+                  {d.tipo === 'ARREGLO' ? 'Arreglo' : 'Dañadas'}: <b>{num(n)}</b> · {nombreTercero(m, d.terceroId)} ({NOMBRE_PROCESO[d.proceso].toLowerCase()}
+                  {d.motivo ? `, ${nombreMotivo(d.motivo)}` : ''}) · {curvaTexto(tallas, agrupar(d.lineas, () => 'x', (l) => l.talla, (l) => l.cantidad).x ?? {})}
+                </p>
+              )
+            })}
             {i.observaciones && <p style={{ margin: '8px 0 0' }}>Obs: {i.observaciones}</p>}
             <p className="muted" style={{ margin: '8px 0 0' }}>Revisó: {i.revisadoPor}</p>
           </div>

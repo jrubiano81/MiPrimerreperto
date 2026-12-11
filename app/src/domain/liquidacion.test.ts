@@ -25,11 +25,18 @@ describe('liquidarTercero — caso WA001', () => {
     })
   })
 
-  it('sin opciones no hay descuentos', () => {
+  it('sin opciones: el faltante se cobra a precio por mayor de la referencia, la segunda no', () => {
     const l = liquidarTercero(ID.WA, ...NOV, [ORDEN_WA001], remisionesWA001(), INSPECCIONES_WA001, maestros())
-    expect(l.descuentoFaltantes).toBe(0)
+    expect(l.descuentoFaltantes).toBe(126000) // 3 × 42.000 (Skinny por mayor)
     expect(l.descuentoSegundas).toBe(0)
-    expect(l.neto).toBe(959000)
+    expect(l.descuentoBajas).toBe(0)
+    expect(l.cobros).toEqual([
+      {
+        ordenCorteId: ORDEN_WA001.id, codigoSatelite: 'WA001', referenciaCod: 'SK', tipo: 'FALTANTE', fecha: '2026-11-18',
+        unidades: 3, valorUnitario: 42000, subtotal: 126000,
+      },
+    ])
+    expect(l.neto).toBe(833000)
   })
 
   it('tintorería y acabados', () => {

@@ -49,7 +49,13 @@ export default function FormCalidad(props: { ctx: Ctx; onGuardado: (r: Resultado
   const [destinos, setDestinos] = useState<DestinoUI[]>([])
 
   // Quién tuvo el lote en cada proceso (normal, sin arreglos): solo a ellos se les puede atribuir.
-  const opciones = est.procesos.filter((p) => p.terceros.length > 0).map((p) => ({ proceso: p.proceso, terceros: p.terceros }))
+  const opciones = est.procesos
+    .map((p) => ({
+      proceso: p.proceso,
+      // La confección de un lote la hace su satélite (si la hubo con otro, igual se le atribuye al del lote).
+      terceros: p.proceso === 'CONFECCION' && p.terceros.includes(orden.sateliteId) ? [orden.sateliteId] : p.terceros,
+    }))
+    .filter((p) => p.terceros.length > 0)
   const tocaron = [...new Set([orden.sateliteId, ...opciones.flatMap((o) => o.terceros)])]
   const recibidoDe = (proceso: Proceso, terceroId: string) => datos.remisiones
     .filter((r) => r.ordenCorteId === orden.id && !r.arreglo && r.tipo === 'RECIBO' && r.proceso === proceso && r.terceroId === terceroId)

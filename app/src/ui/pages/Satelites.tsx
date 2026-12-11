@@ -1,10 +1,10 @@
 import { useMemo, useState } from 'react'
 import { Link } from 'react-router-dom'
 import { cobrosTercero } from '../../domain/liquidacion'
-import { cortesPorSatelite, type FilaCortesPorSatelite } from '../../domain/reportes'
+import { calidadPorTercero, cortesPorSatelite, type FilaCalidadTercero, type FilaCortesPorSatelite } from '../../domain/reportes'
 import { fecha, hoy, money, num } from '../format'
 import { useDatos } from '../hooks'
-import { calidadPorTerceroUi } from '../reportes/calidadUi'
+import { arreglosAtrasadosPorTercero } from '../reportes/calidadUi'
 import { AvisoCalculo, Estado, Rango, Segmento } from '../reportes/comunes'
 import { cargaPorTercero, prendasEnPoder } from '../reportes/produccion'
 import {
@@ -35,8 +35,10 @@ export default function Satelites() {
       cortesPorSatelite(datos.ordenes, datos.remisiones, datos.inspecciones, datos.ingresos, datos.maestros, hoyStr))
     const filas = new Map<string, FilaCortesPorSatelite>(rep.ok ? rep.v.map((f) => [f.sateliteId, f]) : [])
     const periodo = { desde: desde || undefined, hasta: hasta || undefined }
-    const calidad = calidadPorTerceroUi(datos.ordenes, datos.remisiones, datos.inspecciones, bal.porOrden, periodo)
-    let errorCobros: string | null = null
+    const cal = intentar(() => calidadPorTercero(datos.ordenes, datos.remisiones, datos.inspecciones, datos.maestros, periodo))
+    const calidad = new Map<string, FilaCalidadTercero>(cal.ok ? cal.v.map((f) => [f.terceroId, f]) : [])
+    const atrasoArreglo = arreglosAtrasadosPorTercero(bal.porOrden)
+    let errorCobros: string | null = cal.ok ? null : cal.error
 
     const tarjetas = datos.maestros.terceros
       .filter((t) => t.tipo === 'SATELITE')
@@ -61,7 +63,7 @@ export default function Satelites() {
         return {
           t, lotes, fila: filas.get(t.id), codigos: codigosSatelite(datos.ordenes, t),
           unidades: c?.unidades ?? 0, lotesEnPoder: c?.lotes.size ?? 0, atrasados: c?.atrasados.size ?? 0,
-          cal: calidad.get(t.id), cobros, totalCobros: cobros.reduce((a, x) => a + x.subtotal, 0),
+          cal: calidad.get(t.id), arreglosAtrasados: atrasoArreglo.get(t.id) ?? 0, cobros, totalCobros: cobros.reduce((a, x) => a + x.subtotal, 0),
         }
       })
       .sort((a, b) =>
@@ -99,7 +101,7 @@ export default function Satelites() {
         </div>
       )}
       <div className={s.tarjetas}>
-        {r.tarjetas.map(({ t, lotes, fila, codigos, unidades, lotesEnPoder, atrasados, cal, cobros, totalCobros }) => {
+        {r.tarjetas.map(({ t, lotes, fila, codigos, unidades, lotesEnPoder, atrasados, cal, arreglosAtrasados, cobros, totalCobros }) => {
           const ver = abierto === t.id
           const visibles = lotes.filter((l) =>
             filtro === 'todos' ? true : filtro === 'terminados' ? l.est === 'TERMINADO' : l.est !== 'TERMINADO')
@@ -113,7 +115,7 @@ export default function Satelites() {
                   {!t.activo && <span className="chip">Inactivo</span>}
                   {atrasados > 0 && <span className="chip bad">{atrasados} atrasado{atrasados > 1 ? 's' : ''}</span>}
                   {r.maxArreglos > 0 && cal?.arreglos === r.maxArreglos && <span className="chip bad">Más arreglos</span>}
-                  {(cal?.arreglosAtrasados ?? 0) > 0 && <span className="chip bad">Arreglo atrasado</span>}
+                  {arreglosAtrasados > 0 && <span className="chip bad">Arreglo atrasado</span>}
                 </div>
                 <div className="muted" style={{ fontSize: 14 }}>
                   Último código: <span className="codigo">{codigos.ultimo ?? 'ninguno'}</span> · Siguiente: <span className="codigo">{codigos.siguiente}</span>
@@ -126,8 +128,8 @@ export default function Satelites() {
                   <Dato v={fila?.diasPromedio != null ? num(Math.round(fila.diasPromedio)) : '—'} t={`días prom.${t.diasEstimados ? ` (esperado ${t.diasEstimados})` : ''}`}
                     malo={!!(fila?.diasPromedio != null && t.diasEstimados && fila.diasPromedio > t.diasEstimados)} />
                   <Dato v={fila ? num(fila.faltantes) : '—'} t="faltantes acumulados" malo={!!fila && fila.faltantes > 0} />
-                  <Dato v={num(cal?.enArreglo ?? 0)} t="en arreglo hoy" malo={(cal?.arreglosAtrasados ?? 0) > 0} />
-                  <Dato v={cal && cal.revisadas > 0 ? pct(cal.porcentajeArreglo) : '—'} t={`arreglos (${num(cal?.arreglos ?? 0)} und.)`}
+                  <Dato v={num(cal?.enArreglo ?? 0)} t="en arreglo hoy" malo={arreglosAtrasados > 0} />
+                  <Dato v={cal && cal.revisado > 0 ? pct(cal.porcentajeArreglo) : '—'} t={`arreglos (${num(cal?.arreglos ?? 0)} und.)`}
                     malo={(cal?.arreglos ?? 0) > 0 && cal?.arreglos === r.maxArreglos} />
                   <Dato v={num(cal?.bajas ?? 0)} t="dañadas en el periodo" malo={(cal?.bajas ?? 0) > 0} />
                   <Dato v={money(totalCobros)} t="cobros del periodo" malo={totalCobros > 0} />

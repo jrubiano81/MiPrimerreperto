@@ -42,6 +42,7 @@ describe('cortesPorSatelite', () => {
     expect(filas[0]).toEqual({
       sateliteId: ID.WA, nombre: 'Wilkin Abuanza', prefijo: 'WA', ordenes: 1, unidadesCortadas: 140, enPoder: 0,
       recibidas: 137, faltantes: 3, segundas: 2, porcentajeSegunda: 1.5, diasPromedio: 15, atrasadas: 0,
+      arreglos: 0, enArreglo: 0, bajas: 0,
     })
     // WIG: enviado el 5 nov sin fecha de regreso: 35 días > 30 estimados → atrasada
     expect(filas[1]).toMatchObject({

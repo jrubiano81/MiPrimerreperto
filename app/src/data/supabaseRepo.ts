@@ -1,9 +1,11 @@
 import { createClient, type PostgrestError, type SupabaseClient } from '@supabase/supabase-js'
 import type {
-  Categoria, CodigoBarras, ConsumoRollo, ErrorValidacion, IngresoBodega, InspeccionCalidad, Insumo, Maestros,
-  MovimientoMaterial, NuevaInspeccion, NuevaOrdenCorte, NuevaRemision, NuevoIngreso, NuevoMovimientoMaterial,
-  NuevoRollo, OrdenCorte, Proceso, Referencia, Remision, RolloTela, Sku, Tela, Tercero, TipoTercero, Tono,
+  Categoria, CodigoBarras, ConsumoRollo, DestinoCalidad, ErrorValidacion, IngresoBodega, InspeccionCalidad, Insumo,
+  Maestros, MotivoRechazo, MovimientoMaterial, NuevaInspeccion, NuevaOrdenCorte, NuevaRemision, NuevoIngreso,
+  NuevoMovimientoMaterial, NuevoRollo, OrdenCorte, Proceso, Referencia, Remision, RolloTela, Sku, Tela, Tercero,
+  TipoTercero, Tono,
 } from '../domain/types'
+import { DIAS_ARREGLO } from '../domain/types'
 import { validarPrefijo } from '../domain/consecutivo'
 import { insumosDeOrden } from '../domain/ficha'
 import { validarMovimientoMaterial } from '../domain/materiales'
@@ -13,13 +15,15 @@ import {
 import { RepoError, type Repo } from './repo'
 
 /**
- * Capa de datos en la nube (Supabase). Esquema en supabase/migrations (0001…0004).
+ * Capa de datos en la nube (Supabase). Esquema en supabase/migrations (0001…0005).
  * - Las filas de la base van en snake_case; la app usa camelCase (types.ts). Los campos jsonb
  *   (curva, trazo, lineas, tarifas, ficha…) se guardan tal cual, ya en camelCase.
  * - Toda escritura valida primero con src/domain y lanza RepoError.
  * - Lo que lleva consecutivo o mueve inventario se hace con funciones SQL atómicas: orden de corte (WA001…),
  *   reasignación, remisión (+ entrega de insumos al kardex), rollos (R0001…), consumo de tela, movimientos
  *   del kardex y códigos de barras (77000000001…; el ingreso a bodega los asigna solo, con un trigger).
+ * - La inspección de calidad se guarda con registrar_inspeccion, que crea en la misma transacción un ENVIO de
+ *   arreglo por cada destino ARREGLO (v3).
  * - Tarifas y COSTOS solo los ve el admin: las columnas de costo no se pueden leer directo; el admin las lee por
  *   las vistas terceros_tarifas y costos (para los demás salen vacías y los costos llegan sin definir).
  * - Sin sesión iniciada no se ve nada (seguridad por rol): use iniciarSesion().
@@ -193,6 +197,8 @@ function aRemision(f: Fila): Remision {
     lineas: obj<Remision['lineas']>(f.lineas, []),
     insumos: f.insumos ? (f.insumos as Remision['insumos']) : undefined,
     cierraEnvio: f.cierra_envio === null || f.cierra_envio === undefined ? undefined : Boolean(f.cierra_envio),
+    arreglo: f.arreglo === true ? true : undefined,
+    inspeccionId: str(f.inspeccion_id),
     observaciones: str(f.observaciones),
     registradoPor: String(f.registrado_por ?? ''),
     creadoEn: String(f.creado_en),
@@ -207,15 +213,44 @@ function aInspeccion(f: Fila): InspeccionCalidad {
     lineas: obj<InspeccionCalidad['lineas']>(f.lineas, []),
     motivos: obj<InspeccionCalidad['motivos']>(f.motivos, {}),
     responsableId: str(f.responsable_id),
+    destinos: listaOpc<DestinoCalidad>(f.destinos),
     revisadoPor: String(f.revisado_por ?? ''),
     observaciones: str(f.observaciones),
     creadoEn: String(f.creado_en),
   })
 }
-const deInspeccion = (i: NuevaInspeccion): Fila => ({
-  orden_corte_id: i.ordenCorteId, fecha: i.fecha, lineas: i.lineas, motivos: i.motivos ?? {},
-  responsable_id: nulo(i.responsableId), revisado_por: i.revisadoPor, observaciones: nulo(i.observaciones),
-})
+
+const NOMBRE_MOTIVO: Record<MotivoRechazo, string> = {
+  COSTURA: 'costura', MANCHA: 'mancha', TONO: 'tono', TALLA: 'talla', GARRA: 'garra', BOTON: 'botón',
+  CREMALLERA: 'cremallera', OTRO: 'otro motivo',
+}
+
+/** Suma `dias` a una fecha 'YYYY-MM-DD'. */
+function sumarDias(f: string, dias: number): string {
+  return new Date(Date.parse(f) + dias * 86_400_000).toISOString().slice(0, 10)
+}
+
+/**
+ * ENVIOS de arreglo que va a crear registrar_inspeccion (uno por destino ARREGLO con prendas), para validarlos
+ * con el dominio ANTES de llamar a la base. Mismo armado que la función SQL y que el repo local.
+ */
+function enviosDeArreglo(x: InspeccionCalidad): NuevaRemision[] {
+  const out: NuevaRemision[] = []
+  for (const d of x.destinos ?? []) {
+    if (d.tipo !== 'ARREGLO') continue
+    const lineas = (d.lineas ?? []).filter((l) => l.cantidad > 0).map((l) => ({ talla: l.talla, tono: l.tono, cantidad: l.cantidad }))
+    if (!lineas.length) continue
+    const total = lineas.reduce((t, l) => t + l.cantidad, 0)
+    const motivo = d.motivo ? ` por ${NOMBRE_MOTIVO[d.motivo] ?? d.motivo}` : ''
+    out.push({
+      ordenCorteId: x.ordenCorteId, tipo: 'ENVIO', proceso: d.proceso, terceroId: d.terceroId, fecha: x.fecha,
+      fechaEstimadaRegreso: sumarDias(x.fecha, DIAS_ARREGLO), lineas, arreglo: true, inspeccionId: x.id,
+      observaciones: `Arreglo${motivo} (${total} ${total === 1 ? 'prenda' : 'prendas'}) devuelto por calidad.`,
+      registradoPor: x.revisadoPor,
+    })
+  }
+  return out
+}
 
 function aIngreso(f: Fila): IngresoBodega {
   return limpio({
@@ -617,14 +652,16 @@ export class SupabaseRepo implements Repo {
   // ---------- Movimientos ----------
 
   async registrarRemision(input: NuevaRemision): Promise<Remision> {
-    const [orden, remisiones, maestros] = await Promise.all([
+    const [orden, remisiones, maestros, inspecciones] = await Promise.all([
       this.getOrdenCorte(input.ordenCorteId),
       this.listarRemisiones({ ordenCorteId: input.ordenCorteId }),
       this.getMaestros(),
+      // Las de arreglo se validan contra lo que calidad marcó para arreglo.
+      input.arreglo ? this.listarInspecciones({ ordenCorteId: input.ordenCorteId }) : Promise.resolve([]),
     ])
     if (!orden) throw new RepoError([{ campo: 'ordenCorteId', mensaje: 'La orden de corte no existe.' }])
     if (!input.registradoPor?.trim()) throw new RepoError([{ campo: 'registradoPor', mensaje: 'Escriba quién registra.' }])
-    exigir(validarRemision(input, orden, remisiones, maestros))
+    exigir(validarRemision(input, orden, remisiones, maestros, inspecciones))
     // Los insumos con insumoId salen del inventario (la función SQL deja el ENTREGA_TALLER en el kardex).
     const conId = input.tipo === 'ENVIO' ? (input.insumos ?? []).filter((x) => x.insumoId && x.cantidad > 0) : []
     exigir(conId.filter((x) => !maestros.insumos.some((i) => i.id === x.insumoId))
@@ -645,16 +682,31 @@ export class SupabaseRepo implements Repo {
     return filas.map(aRemision)
   }
 
+  /**
+   * Valida con el dominio la inspección y los ENVIOS de arreglo que va a generar (con la inspección ya incluida,
+   * como el repo local) y guarda todo con registrar_inspeccion: inspección + remisiones de arreglo en UNA transacción.
+   */
   async registrarInspeccion(input: NuevaInspeccion): Promise<InspeccionCalidad> {
-    const [orden, remisiones, inspecciones] = await Promise.all([
+    const [orden, remisiones, inspecciones, maestros] = await Promise.all([
       this.getOrdenCorte(input.ordenCorteId),
       this.listarRemisiones({ ordenCorteId: input.ordenCorteId }),
       this.listarInspecciones({ ordenCorteId: input.ordenCorteId }),
+      this.getMaestros(),
     ])
     if (!orden) throw new RepoError([{ campo: 'ordenCorteId', mensaje: 'La orden de corte no existe.' }])
     if (orden.anulada) throw new RepoError([{ campo: 'ordenCorteId', mensaje: `La orden ${orden.codigoSatelite} está anulada.` }])
-    exigir(validarInspeccion(input, orden, remisiones, inspecciones))
-    const { data, error } = await this.cliente.from('inspecciones_calidad').insert(deInspeccion(input)).select('*').single()
+    if (!input.revisadoPor?.trim()) throw new RepoError([{ campo: 'revisadoPor', mensaje: 'Escriba quién revisó.' }])
+    exigir(validarInspeccion(input, orden, remisiones, inspecciones, maestros))
+
+    const provisional: InspeccionCalidad = { ...input, id: 'nueva', creadoEn: new Date().toISOString() }
+    const conNueva = [...inspecciones, provisional]
+    const simuladas = [...remisiones]
+    for (const envio of enviosDeArreglo(provisional)) {
+      exigir(validarRemision(envio, orden, simuladas, maestros, conNueva))
+      simuladas.push({ ...envio, id: `nueva-${simuladas.length}`, numero: 0, creadoEn: provisional.creadoEn })
+    }
+
+    const { data, error } = await this.cliente.rpc('registrar_inspeccion', { p: input, p_dias_arreglo: DIAS_ARREGLO })
     if (error) throw errorRepo(error)
     return aInspeccion(data as Fila)
   }

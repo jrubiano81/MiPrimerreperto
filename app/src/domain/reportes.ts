@@ -121,6 +121,121 @@ export function cortesPorSatelite(
     })
 }
 
+/** Calidad por tercero (v3): cuánto le devolvió calidad para arreglo, cuánto dañó y cuánto se le cobra. */
+export interface FilaCalidadTercero {
+  terceroId: string
+  nombre: string
+  tipo: TipoTercero
+  /**
+   * Prendas revisadas en calidad que se le atribuyen: lo revisado (sin contar la re-revisión de lo que volvió de
+   * arreglo) de los lotes que pasaron por él, en proporción a lo que él procesó en el lote.
+   */
+  revisado: number
+  /** Prendas que calidad le devolvió para arreglo (destinos ARREGLO). */
+  arreglos: number
+  /** Prendas dañadas de las que es responsable (destinos BAJA). */
+  bajas: number
+  /** Faltantes (normales y de arreglo) de envíos cerrados en el rango. */
+  faltantes: number
+  /** Prendas que tiene HOY en arreglo (no depende de las fechas). */
+  enArreglo: number
+  /** arreglos / revisado × 100 (1 decimal). */
+  porcentajeArreglo: number
+  /** bajas / revisado × 100 (1 decimal). */
+  porcentajeBaja: number
+  /** Cobros en COP: faltantes + bajas a precio por mayor de la referencia (ver `cobrosTercero`). */
+  cobros: COP
+}
+
+/**
+ * Calidad por tercero (satélites, tintorerías y acabados).
+ * - Las fechas del filtro se aplican a la fecha de la inspección (revisado, arreglos, bajas) y a la del recibo
+ *   que cerró el envío (faltantes). Órdenes anuladas no cuentan.
+ * - revisado: por lote, Σ revisado de sus inspecciones del rango − lo recibido de arreglos en el rango (eso es
+ *   re-revisión), repartido entre los terceros de cada proceso según lo que cada uno devolvió (si un tercero hizo
+ *   varios procesos del lote se toma su mayor participación). Redondeado a unidades.
+ * - Una fila por tercero activo, más los inactivos que tengan algo. `terceroId` filtra uno.
+ */
+export function calidadPorTercero(
+  ordenes: OrdenCorte[],
+  remisiones: Remision[],
+  inspecciones: InspeccionCalidad[],
+  maestros: Maestros,
+  filtro?: { desde?: Fecha; hasta?: Fecha; terceroId?: string },
+): FilaCalidadTercero[] {
+  const vigentes = ordenes.filter((o) => !o.anulada)
+  const vigentesIds = new Set(vigentes.map((o) => o.id))
+  const enFiltro = (f: Fecha) => enRango(f, filtro?.desde, filtro?.hasta)
+
+  const revisado = new Map<string, number>()
+  const enArreglo = new Map<string, number>()
+  for (const o of vigentes) {
+    const { cuentas } = cuentasDeOrden(o, remisiones)
+    const { cuentas: cuentasArreglo } = cuentasArregloDeOrden(o, remisiones)
+    for (const c of cuentasArreglo) enArreglo.set(c.terceroId, (enArreglo.get(c.terceroId) ?? 0) + enPoderCuenta(c))
+
+    let rev = 0
+    for (const ins of inspecciones) {
+      if (ins.ordenCorteId !== o.id || !enFiltro(ins.fecha)) continue
+      for (const l of ins.lineas ?? []) rev += num(l.primera) + num(l.segunda) + num(l.arreglo) + num(l.baja)
+    }
+    for (const r of remisiones) {
+      if (r.ordenCorteId === o.id && r.arreglo && r.tipo === 'RECIBO' && enFiltro(r.fecha)) {
+        for (const l of r.lineas ?? []) rev -= fisico(l)
+      }
+    }
+    if (rev <= 0) continue
+    const parte = new Map<string, number>()
+    for (const p of o.ruta) {
+      const cs = cuentas.filter((c) => c.proceso === p)
+      const total = cs.reduce((s, c) => s + totalConteo(c.recibido), 0)
+      if (total <= 0) continue
+      for (const c of cs) parte.set(c.terceroId, Math.max(parte.get(c.terceroId) ?? 0, totalConteo(c.recibido) / total))
+    }
+    for (const [t, f] of parte) revisado.set(t, (revisado.get(t) ?? 0) + rev * f)
+  }
+
+  const arreglos = new Map<string, number>()
+  const bajas = new Map<string, number>()
+  for (const ins of inspecciones) {
+    if (!vigentesIds.has(ins.ordenCorteId) || !enFiltro(ins.fecha)) continue
+    for (const d of ins.destinos ?? []) {
+      const m = d.tipo === 'ARREGLO' ? arreglos : d.tipo === 'BAJA' ? bajas : null
+      if (!m) continue
+      m.set(d.terceroId, (m.get(d.terceroId) ?? 0) + (d.lineas ?? []).reduce((s, l) => s + num(l.cantidad), 0))
+    }
+  }
+
+  const pct = (a: number, b: number) => (b > 0 ? redondear1((a / b) * 100) : 0)
+  return maestros.terceros
+    .filter((t) => !filtro?.terceroId || t.id === filtro.terceroId)
+    .map((t) => {
+      const cobros = cobrosTercero(t.id, filtro?.desde, filtro?.hasta, vigentes, remisiones, inspecciones, maestros)
+      const rev = Math.round(revisado.get(t.id) ?? 0)
+      const arr = arreglos.get(t.id) ?? 0
+      const baj = bajas.get(t.id) ?? 0
+      return {
+        terceroId: t.id,
+        nombre: t.nombre,
+        tipo: t.tipo,
+        revisado: rev,
+        arreglos: arr,
+        bajas: baj,
+        faltantes: cobros.filter((c) => c.tipo === 'FALTANTE').reduce((s, c) => s + c.unidades, 0),
+        enArreglo: enArreglo.get(t.id) ?? 0,
+        porcentajeArreglo: pct(arr, rev),
+        porcentajeBaja: pct(baj, rev),
+        cobros: cobros.reduce((s, c) => s + c.subtotal, 0),
+        activo: t.activo,
+      }
+    })
+    .filter((f) => f.activo || f.revisado > 0 || f.arreglos > 0 || f.bajas > 0 || f.faltantes > 0 || f.enArreglo > 0 || f.cobros > 0)
+    .map(({ activo, ...f }) => {
+      void activo
+      return f
+    })
+}
+
 export interface ReporteTintoreria {
   /**
    * Tabla 1 — colores primarios enviados a tintorería por referencia: el color de partida lo da la tela de la

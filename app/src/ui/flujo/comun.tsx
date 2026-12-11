@@ -30,10 +30,10 @@ export function NumInput(props: { value: number; onChange: (n: number) => void; 
 function validar(mov: Movimiento, ctx: Ctx): ErrorValidacion[] | null {
   const { datos, orden } = ctx
   try {
-    if (mov.kind === 'remision') return validarRemision(mov.input, orden, datos.remisiones, datos.maestros)
-    if (mov.kind === 'inspeccion') {
-      return validarInspeccion(mov.input, orden, datos.remisiones, datos.inspecciones)
-    }
+    const rems = datos.remisiones.filter((r) => r.ordenCorteId === orden.id)
+    const insps = datos.inspecciones.filter((i) => i.ordenCorteId === orden.id)
+    if (mov.kind === 'remision') return validarRemision(mov.input, orden, rems, datos.maestros, insps)
+    if (mov.kind === 'inspeccion') return validarInspeccion(mov.input, orden, rems, insps, datos.maestros)
     return validarIngreso(mov.input, orden, datos.inspecciones, datos.ingresos)
   } catch {
     return null // domain aún no listo: se usan las reglas de respaldo y el repo valida al guardar

@@ -234,6 +234,7 @@ declare
   v_hay       boolean := false;
   v_ter       public.terceros;
   v_lineas_d  jsonb;
+  v_total     integer;
   v_falla     text;
 begin
   perform public.exigir_rol(array['admin', 'produccion', 'bodega']);
@@ -279,7 +280,7 @@ begin
     raise exception 'Escriba al menos una talla con prendas revisadas.' using hint = 'lineas';
   end if;
 
-  -- ---------- Destinos: tipo, tercero y proceso válidos; cantidades enteras > 0 ----------
+  -- ---------- Destinos: tipo, tercero y proceso válidos; cantidades enteras >= 0 ----------
   if jsonb_typeof(v_destinos) <> 'array' then
     raise exception 'Los destinos de calidad deben ser una lista.' using hint = 'destinos';
   end if;
@@ -294,8 +295,8 @@ begin
     if not found then
       raise exception 'Destino %: elija el tercero responsable.', d.ord using hint = 'destinos';
     end if;
-    if jsonb_typeof(d.e -> 'lineas') is distinct from 'array' or jsonb_array_length(d.e -> 'lineas') = 0 then
-      raise exception 'Destino % (%): no tiene prendas.', d.ord, v_ter.nombre using hint = 'destinos';
+    if jsonb_typeof(d.e -> 'lineas') is distinct from 'array' then
+      raise exception 'Destino % (%): las prendas deben ser una lista.', d.ord, v_ter.nombre using hint = 'destinos';
     end if;
     for dl in select e from jsonb_array_elements(d.e -> 'lineas') e loop
       if coalesce(dl.e ->> 'talla', '') = '' or not public._entero_no_negativo(dl.e -> 'cantidad') then
@@ -303,9 +304,6 @@ begin
           using hint = 'destinos';
       end if;
     end loop;
-    if (select coalesce(sum((e ->> 'cantidad')::int), 0) from jsonb_array_elements(d.e -> 'lineas') e) = 0 then
-      raise exception 'Destino % (%): no tiene prendas.', d.ord, v_ter.nombre using hint = 'destinos';
-    end if;
   end loop;
 
   -- ---------- Cuadre: por talla+tono, Σ ARREGLO = arreglo y Σ BAJA = baja ----------
@@ -346,13 +344,16 @@ begin
   returning * into v_insp;
 
   -- ---------- Un ENVIO de arreglo por destino ARREGLO (mismo orden de la lista → números seguidos) ----------
+  -- Las líneas en 0 no van; un destino sin prendas no crea remisión (igual que el repo local).
   for d in select e, x.ord from jsonb_array_elements(v_destinos) with ordinality as x(e, ord)
             where e ->> 'tipo' = 'ARREGLO' order by x.ord loop
     select coalesce(jsonb_agg(jsonb_strip_nulls(jsonb_build_object(
-             'talla', e ->> 'talla', 'tono', nullif(e ->> 'tono', ''), 'cantidad', (e ->> 'cantidad')::int)) order by o2), '[]'::jsonb)
-      into v_lineas_d
+             'talla', e ->> 'talla', 'tono', nullif(e ->> 'tono', ''), 'cantidad', (e ->> 'cantidad')::int)) order by o2), '[]'::jsonb),
+           coalesce(sum((e ->> 'cantidad')::int), 0)
+      into v_lineas_d, v_total
       from jsonb_array_elements(d.e -> 'lineas') with ordinality as y(e, o2)
      where (e ->> 'cantidad')::int > 0;
+    continue when v_total = 0;
     perform public._insertar_remision(jsonb_build_object(
       'ordenCorteId', v_orden.id,
       'tipo', 'ENVIO',
@@ -363,8 +364,14 @@ begin
       'lineas', v_lineas_d,
       'arreglo', true,
       'inspeccionId', v_insp.id,
-      'observaciones', 'Arreglo por calidad'
-                       || coalesce(' · motivo: ' || lower(nullif(d.e ->> 'motivo', '')), ''),
+      -- Mismo texto que el repo local: "Arreglo por costura (3 prendas) devuelto por calidad."
+      'observaciones', 'Arreglo'
+                       || coalesce(' por ' || case d.e ->> 'motivo'
+                            when 'COSTURA' then 'costura' when 'MANCHA' then 'mancha' when 'TONO' then 'tono'
+                            when 'TALLA' then 'talla' when 'GARRA' then 'garra' when 'BOTON' then 'botón'
+                            when 'CREMALLERA' then 'cremallera' when 'OTRO' then 'otro motivo'
+                            else nullif(d.e ->> 'motivo', '') end, '')
+                       || format(' (%s %s) devuelto por calidad.', v_total, case when v_total = 1 then 'prenda' else 'prendas' end),
       'registradoPor', v_insp.revisado_por
     ), v_orden);
   end loop;
