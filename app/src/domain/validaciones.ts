@@ -5,9 +5,9 @@ import type {
 import { PROCESOS, TERCERO_DE_PROCESO } from './types'
 import {
   NOMBRE_PROCESO, NOMBRE_TIPO_TERCERO, claveCalidad, claveLinea, conteoIngresos,
-  conteoInspecciones, cuentasDeOrden, disponiblePara, enPoderCuenta, esEnteroNoNegativo, esFecha,
-  etiquetaClave, exigeTono, granularidadCuenta, granularidadDisponible, llegadoACalidad, nombreTono, num,
-  partesClaveCalidad, plural, sumar, type Conteo,
+  conteoInspecciones, cuentasArregloDeOrden, cuentasDeOrden, disponiblePara, enPoderCuenta, esEnteroNoNegativo, esFecha,
+  etiquetaClave, exigeTono, granularidadCuenta, granularidadDisponible, llaveTercero, marcadoDestinos, nombreTono, num,
+  partesClaveCalidad, pendienteCalidadPorClave, plural, sumar, type Conteo,
 } from './motor'
 
 function nuevaLista() {
@@ -134,16 +134,25 @@ export function validarOrdenCorte(input: NuevaOrdenCorte, maestros: Maestros): E
  *   estar activo (cualquier tono activo sale de cualquier tela);
  * - RECIBO: no se recibe más de lo que ese tercero tiene en su poder (por talla, o talla + tono);
  * - cantidades enteras ≥ 0 y al menos una línea > 0.
+ *
+ * Remisión de ARREGLO (`arreglo: true`, v3): no pasa por "disponible para enviar". Por talla + tono:
+ * - ENVIO: no más de lo marcado en calidad para arreglo con ESE tercero y proceso y aún no enviado;
+ * - RECIBO: no más de lo que ese tercero tiene en arreglo.
+ * Para validar el ENVIO de arreglo `inspecciones` debe venir (con la inspección que lo origina si ya se guardó;
+ * si el Repo valida antes de guardar la inspección, pásala en la lista).
  */
 export function validarRemision(
   input: NuevaRemision,
   orden: OrdenCorte,
   remisiones: Remision[],
   maestros: Maestros,
+  /** Solo para remisiones de arreglo: inspecciones del lote (de ahí sale lo marcado para arreglo). */
+  inspecciones: InspeccionCalidad[] = [],
 ): ErrorValidacion[] {
   const { errores, err } = nuevaLista()
   const codigo = orden.codigoSatelite
   const esEnvio = input.tipo === 'ENVIO'
+  const esArreglo = input.arreglo === true
   const verbo = esEnvio ? 'enviar' : 'recibir'
 
   avisoAnulada(orden, err)
@@ -182,7 +191,7 @@ export function validarRemision(
         `La confección de ${codigo} es del satélite ${sat?.nombre ?? orden.sateliteId}: no se puede ${verbo} con ${tercero.nombre}. Si cambió de satélite, reasigna la orden.`,
       )
     }
-    if (esEnvio && !tercero.activo) err('terceroId', `${tercero.nombre} está inactivo: no se le puede enviar.`)
+    if (esEnvio && !esArreglo && !tercero.activo) err('terceroId', `${tercero.nombre} está inactivo: no se le puede enviar.`)
   }
 
   // Líneas
@@ -222,7 +231,7 @@ export function validarRemision(
       if (!tono) {
         ok = false
         err(`${campo}.tono`, `Talla ${l.talla}: el tono "${l.tono}" no existe en los maestros.`)
-      } else if (esEnvio && input.proceso === 'TINTORERIA' && tono.activo === false) {
+      } else if (esEnvio && !esArreglo && input.proceso === 'TINTORERIA' && tono.activo === false) {
         ok = false
         err(`${campo}.tono`, `Talla ${l.talla}: el tono ${nombreTono(tono.cod, maestros.tonos)} está inactivo: elige otro tono.`)
       }
@@ -252,6 +261,48 @@ export function validarRemision(
 
   // Cantidades contra el estado del lote
   if (!enRuta || !PROCESOS.includes(input.proceso)) return errores
+
+  if (esArreglo) {
+    if (!tercero || !terceroOk) return errores
+    const { cuentas: cuentasArreglo } = cuentasArregloDeOrden(orden, remisiones)
+    const cuenta = cuentasArreglo.find((c) => c.proceso === input.proceso && c.terceroId === tercero.id)
+    const pedido: Conteo = new Map()
+    for (const l of validas) sumar(pedido, claveCalidad(l.talla, l.tono ?? ''), num(l.cantidad) + num(l.defecto))
+    const proc = NOMBRE_PROCESO[input.proceso]
+    if (esEnvio) {
+      const marcado = marcadoDestinos(orden.id, inspecciones, 'ARREGLO').get(llaveTercero(input.proceso, tercero.id))
+      for (const [k, q] of pedido) {
+        if (q <= 0) continue
+        const puede = Math.max(0, (marcado?.get(k) ?? 0) - (cuenta?.enviado.get(k) ?? 0))
+        if (q > puede) {
+          err(
+            'lineas',
+            puede === 0
+              ? `${etiquetaClave(k, maestros.tonos)}: quieres enviar ${q} a arreglo pero calidad no marcó prendas de esas para que ${tercero.nombre} las arregle en ${proc} (o ya se le enviaron).`
+              : `${etiquetaClave(k, maestros.tonos)}: quieres enviar ${q} a arreglo pero solo ${plural(puede, 'queda 1 marcada', `quedan ${puede} marcadas`)} en calidad para ${tercero.nombre} en ${proc}.`,
+          )
+        }
+      }
+    } else {
+      for (const [k, q] of pedido) {
+        if (q <= 0) continue
+        const tiene = Math.max(0, cuenta?.saldo.get(k) ?? 0)
+        if (q > tiene) {
+          err(
+            'lineas',
+            tiene === 0
+              ? `${etiquetaClave(k, maestros.tonos)}: quieres recibir ${q} de arreglo pero ${tercero.nombre} no tiene prendas de esas en arreglo.`
+              : `${etiquetaClave(k, maestros.tonos)}: quieres recibir ${q} de arreglo pero ${tercero.nombre} solo tiene ${tiene} en arreglo.`,
+          )
+        }
+      }
+      if (cierreSinCantidades && !hayCantidad && (!cuenta || enPoderCuenta(cuenta) === 0)) {
+        err('cierraEnvio', `${tercero.nombre} no tiene prendas de ${codigo} en arreglo de ${proc}: no hay nada que cerrar.`)
+      }
+    }
+    return errores
+  }
+
   const { cuentas } = cuentasDeOrden(orden, remisiones)
 
   if (esEnvio) {
@@ -298,40 +349,67 @@ export function validarRemision(
   return errores
 }
 
-/** revisado = primera + segunda; no se revisa más de lo que volvió del último proceso y no se ha revisado. */
+/**
+ * Reglas de la inspección de calidad (v3):
+ * - por línea: revisado = primera + segunda + arreglo + baja, todos enteros ≥ 0;
+ * - por talla + tono no se revisa más de lo pendiente de calidad (lo que volvió del último proceso + lo que
+ *   volvió de arreglos − lo ya revisado);
+ * - los motivos de rechazo no suman más que segunda + arreglo + baja;
+ * - `destinos`: por talla + tono, lo repartido en destinos ARREGLO = `arreglo` y en BAJA = `baja`, exacto;
+ *   cada destino con proceso de la ruta de la orden y un tercero que exista y haga ese proceso
+ *   (la confección, el satélite de la orden).
+ * `maestros` es opcional: sin él no se revisa el tercero de los destinos y los tonos salen con su código.
+ */
 export function validarInspeccion(
   input: NuevaInspeccion,
   orden: OrdenCorte,
   remisiones: Remision[],
   inspecciones: InspeccionCalidad[],
+  maestros?: Maestros,
 ): ErrorValidacion[] {
   const { errores, err } = nuevaLista()
   avisoAnulada(orden, err)
   if (input.ordenCorteId !== orden.id) err('ordenCorteId', `Esta revisión no corresponde a la orden ${orden.codigoSatelite}.`)
   if (!esFecha(input.fecha)) err('fecha', 'Escribe una fecha válida para la revisión (AAAA-MM-DD).')
 
+  const etq = (k: string) => (maestros ? etiquetaClave(k, maestros.tonos) : etiquetaCalidad(k))
   const lineas = Array.isArray(input.lineas) ? input.lineas : []
   const pedido: Conteo = new Map()
-  let totalSegunda = 0
+  const marcadoArreglo: Conteo = new Map()
+  const marcadoBaja: Conteo = new Map()
+  let totalRechazo = 0
   let hayRevisado = false
   lineas.forEach((l, i) => {
     const campo = `lineas[${i}]`
-    const etq = etiquetaCalidad(claveCalidad(l.talla, l.tono ?? ''))
+    const k = claveCalidad(l.talla, l.tono ?? '')
     let ok = true
     for (const c of ['revisado', 'primera', 'segunda'] as const) {
       if (!esEnteroNoNegativo(l[c])) {
         ok = false
-        err(`${campo}.${c}`, `${etq}: "${c}" debe ser un número entero de 0 o más.`)
+        err(`${campo}.${c}`, `${etq(k)}: "${c}" debe ser un número entero de 0 o más.`)
+      }
+    }
+    for (const c of ['arreglo', 'baja'] as const) {
+      if (l[c] !== undefined && l[c] !== null && !esEnteroNoNegativo(l[c])) {
+        ok = false
+        err(`${campo}.${c}`, `${etq(k)}: "${c}" debe ser un número entero de 0 o más.`)
       }
     }
     if (!ok) return
-    if (l.revisado !== l.primera + l.segunda) {
-      err(`${campo}.revisado`, `${etq}: revisadas (${l.revisado}) debe ser igual a primera (${l.primera}) + segunda (${l.segunda}).`)
+    const arreglo = num(l.arreglo)
+    const baja = num(l.baja)
+    if (l.revisado !== l.primera + l.segunda + arreglo + baja) {
+      err(
+        `${campo}.revisado`,
+        `${etq(k)}: revisadas (${l.revisado}) debe ser igual a primera (${l.primera}) + segunda (${l.segunda}) + arreglo (${arreglo}) + baja (${baja}).`,
+      )
       return
     }
     if (l.revisado > 0) hayRevisado = true
-    totalSegunda += l.segunda
-    sumar(pedido, claveCalidad(l.talla, l.tono ?? ''), l.revisado)
+    totalRechazo += l.segunda + arreglo + baja
+    sumar(pedido, k, l.revisado)
+    sumar(marcadoArreglo, k, arreglo)
+    sumar(marcadoBaja, k, baja)
   })
   if (!hayRevisado) err('lineas', 'Escribe al menos una talla con prendas revisadas.')
 
@@ -340,24 +418,74 @@ export function validarInspeccion(
     if (!esEnteroNoNegativo(q)) err(`motivos.${motivo}`, `Motivo ${motivo}: la cantidad debe ser un número entero de 0 o más.`)
     else totalMotivos += q
   }
-  if (totalMotivos > totalSegunda) {
-    err('motivos', `Los motivos de rechazo suman ${totalMotivos} pero solo hay ${totalSegunda} en segunda.`)
+  if (totalMotivos > totalRechazo) {
+    err('motivos', `Los motivos de rechazo suman ${totalMotivos} pero solo hay ${totalRechazo} en segunda, arreglo y baja.`)
   }
 
+  // Destinos de arreglo y baja
+  const repartido = { ARREGLO: new Map() as Conteo, BAJA: new Map() as Conteo }
+  const destinos = Array.isArray(input.destinos) ? input.destinos : []
+  destinos.forEach((d, i) => {
+    const campo = `destinos[${i}]`
+    if (d?.tipo !== 'ARREGLO' && d?.tipo !== 'BAJA') {
+      err(`${campo}.tipo`, 'Indica si el destino es ARREGLO o BAJA.')
+      return
+    }
+    const que = d.tipo === 'ARREGLO' ? 'el arreglo' : 'la baja'
+    if (!PROCESOS.includes(d.proceso)) err(`${campo}.proceso`, `Elige en qué proceso se dañaron las prendas de ${que}.`)
+    else if (!orden.ruta.includes(d.proceso)) {
+      err(`${campo}.proceso`, `La orden ${orden.codigoSatelite} no pasa por ${NOMBRE_PROCESO[d.proceso]} (su ruta es: ${textoRuta(orden.ruta)}).`)
+    }
+    if (!d.terceroId) err(`${campo}.terceroId`, `Elige el responsable de ${que}.`)
+    else if (maestros) {
+      const t = maestros.terceros.find((x) => x.id === d.terceroId)
+      if (!t) err(`${campo}.terceroId`, `El responsable de ${que} no existe en los maestros.`)
+      else if (PROCESOS.includes(d.proceso)) {
+        const tipo = TERCERO_DE_PROCESO[d.proceso]
+        if (t.tipo !== tipo) {
+          err(`${campo}.terceroId`, `${t.nombre} no hace ${NOMBRE_PROCESO[d.proceso]}: ese proceso lo hace ${NOMBRE_TIPO_TERCERO[tipo]}.`)
+        } else if (d.proceso === 'CONFECCION' && t.id !== orden.sateliteId) {
+          const sat = maestros.terceros.find((x) => x.id === orden.sateliteId)
+          err(`${campo}.terceroId`, `La confección de ${orden.codigoSatelite} la hizo ${sat?.nombre ?? orden.sateliteId}, no ${t.nombre}.`)
+        }
+      }
+    }
+    ;(Array.isArray(d.lineas) ? d.lineas : []).forEach((l, j) => {
+      const k = claveCalidad(l.talla, l.tono ?? '')
+      if (!esEnteroNoNegativo(l.cantidad)) {
+        err(`${campo}.lineas[${j}].cantidad`, `${etq(k)}: la cantidad de ${que} debe ser un número entero de 0 o más.`)
+        return
+      }
+      sumar(repartido[d.tipo], k, l.cantidad)
+    })
+  })
+  for (const [tipo, marcado, palabra] of [
+    ['ARREGLO', marcadoArreglo, 'para arreglo'],
+    ['BAJA', marcadoBaja, 'como baja'],
+  ] as const) {
+    const llaves = new Set([...marcado.keys(), ...repartido[tipo].keys()])
+    for (const k of llaves) {
+      const m = marcado.get(k) ?? 0
+      const r = repartido[tipo].get(k) ?? 0
+      if (m !== r) err('destinos', `${etq(k)}: marcaste ${m} ${palabra} pero repartiste ${r}.`)
+    }
+  }
+
+  // Contra lo pendiente de calidad
   const { cuentas } = cuentasDeOrden(orden, remisiones)
-  const llegado = llegadoACalidad(orden, cuentas)
-  const ya = conteoInspecciones(orden.id, inspecciones).revisado
+  const { cuentas: cuentasArreglo } = cuentasArregloDeOrden(orden, remisiones)
+  const pendiente = pendienteCalidadPorClave(orden, cuentas, cuentasArreglo, conteoInspecciones(orden.id, inspecciones).revisado)
   const ultimo = orden.ruta[orden.ruta.length - 1]
   for (const [k, q] of pedido) {
     if (q <= 0) continue
-    const pend = Math.max(0, (llegado.get(k) ?? 0) - (ya.get(k) ?? 0))
+    const pend = pendiente.get(k) ?? 0
     if (q > pend) {
-      const de = ultimo ? ` (lo que volvió de ${NOMBRE_PROCESO[ultimo]} y no se ha revisado)` : ''
+      const de = ultimo ? ` (lo que volvió de ${NOMBRE_PROCESO[ultimo]} o de arreglo y no se ha revisado)` : ''
       err(
         'lineas',
         pend === 0
-          ? `${etiquetaCalidad(k)}: quieres revisar ${q} pero no hay prendas pendientes por revisar${de}.`
-          : `${etiquetaCalidad(k)}: quieres revisar ${q} pero solo ${plural(pend, 'hay 1 pendiente', `hay ${pend} pendientes`)}${de}.`,
+          ? `${etq(k)}: quieres revisar ${q} pero no hay prendas pendientes por revisar${de}.`
+          : `${etq(k)}: quieres revisar ${q} pero solo ${plural(pend, 'hay 1 pendiente', `hay ${pend} pendientes`)}${de}.`,
       )
     }
   }

@@ -3,11 +3,11 @@ import { Link } from 'react-router-dom'
 import { RepoError } from '../../data/repo'
 import { skusDeIngreso } from '../../domain/inventario'
 import { validarIngreso, validarInspeccion, validarRemision } from '../../domain/validaciones'
-import type { CodigoBarras, ErrorValidacion, IngresoBodega, Sku } from '../../domain/types'
-import { num } from '../format'
+import type { CodigoBarras, ErrorValidacion, IngresoBodega, InspeccionCalidad, Sku } from '../../domain/types'
+import { fecha, NOMBRE_PROCESO, num } from '../format'
 import { useUsuario } from '../hooks'
-import { linkWhatsApp } from './estado'
-import { textoMovimiento, type Borrador, type Ctx, type Movimiento, type Resultado } from './textos'
+import { linkWhatsApp, nombreTercero, tercero } from './estado'
+import { nombreMotivo, textoMovimiento, textoRemision, type Borrador, type Ctx, type Movimiento, type Resultado } from './textos'
 import s from './flujo.module.css'
 
 /** Campo numérico grande para el dedo. */
@@ -67,14 +67,15 @@ export function PieGuardar(props: { ctx: Ctx; borrador: Borrador; onGuardado: (r
       let numero: number | undefined
       let ingreso: IngresoBodega | undefined
       let codigos: CodigoBarras[] | undefined
+      let inspeccion: InspeccionCalidad | undefined
       if (mov.kind === 'remision') numero = (await repo.registrarRemision(mov.input)).numero
-      else if (mov.kind === 'inspeccion') await repo.registrarInspeccion(mov.input)
+      else if (mov.kind === 'inspeccion') inspeccion = await repo.registrarInspeccion(mov.input)
       else {
         ingreso = await repo.registrarIngreso(mov.input)
         codigos = await codigosDeIngreso(ingreso, ctx)
       }
       setUsuario(quien.trim())
-      onGuardado({ movimiento: mov, titular: borrador.titular, numero, ingreso, codigos })
+      onGuardado({ movimiento: mov, titular: borrador.titular, numero, ingreso, codigos, inspeccion, notas: borrador.notas })
     } catch (e) {
       setErrGuardar(e instanceof RepoError ? e.errores.map((x) => x.mensaje).join('\n') : e instanceof Error ? e.message : String(e))
       setConfirmando(false)
@@ -168,16 +169,56 @@ export function Exito(props: { r: Resultado; ctx: Ctx }) {
         <h1>Guardado</h1>
         <p style={{ fontSize: 18 }}>{r.titular.replace(/^Vas a /, 'Se registró: ')}</p>
         {r.ingreso && <CodigosIngreso r={r} ctx={ctx} />}
+        {r.movimiento.kind === 'inspeccion' && <RemisionesArreglo r={r} ctx={ctx} />}
         <pre style={{ textAlign: 'left', whiteSpace: 'pre-wrap', background: 'var(--zero)', padding: 12, borderRadius: 6, fontSize: 14 }}>{texto}</pre>
         <div className={s.acciones}>
           <a className={`btn ${s.verde}`} href={linkWhatsApp(texto, telefono)} target="_blank" rel="noreferrer">
-            {esRemision ? 'Enviar remisión por WhatsApp' : 'Compartir por WhatsApp'}
+            {esRemision ? (r.movimiento.kind === 'remision' && r.movimiento.input.arreglo && r.movimiento.input.tipo === 'RECIBO'
+              ? 'Enviar recibo de arreglo por WhatsApp' : 'Enviar remisión por WhatsApp') : 'Compartir calidad por WhatsApp'}
           </a>
           <Link className="btn primary" to={`/lotes/${ctx.orden.id}`}>Volver al lote</Link>
         </div>
         {esRemision && !telefono && <p className="muted">Este tercero no tiene teléfono guardado: WhatsApp te deja elegir el contacto.</p>}
       </div>
     </section>
+  )
+}
+
+/** Remisiones de arreglo que el Repo creó al guardar la calidad, cada una con su WhatsApp para el tercero. */
+function RemisionesArreglo(props: { r: Resultado; ctx: Ctx }) {
+  const { r, ctx } = props
+  const m = ctx.datos.maestros
+  if (r.movimiento.kind !== 'inspeccion') return null
+  const destinos = (r.movimiento.input.destinos ?? []).filter((d) => d.tipo === 'ARREGLO' && d.lineas.some((l) => l.cantidad > 0))
+  if (destinos.length === 0) return null
+  const id = r.inspeccion?.id
+  const rems = id ? ctx.datos.remisiones.filter((x) => x.arreglo && x.tipo === 'ENVIO' && x.inspeccionId === id) : []
+  return (
+    <div style={{ textAlign: 'left', margin: '12px 0' }}>
+      <h2 style={{ margin: '0 0 8px', fontSize: 20 }}>Remisiones de arreglo</h2>
+      {rems.length === 0 && <p className="muted">Buscando las remisiones de arreglo… (si no aparecen, míralas en el historial del lote)</p>}
+      {rems.map((rem) => {
+        const { texto, telefono } = textoRemision(rem, ctx)
+        const n = rem.lineas.reduce((a, l) => a + l.cantidad, 0)
+        const mot = (r.movimiento.kind === 'inspeccion' ? r.movimiento.input.destinos ?? [] : [])
+          .filter((d) => d.tipo === 'ARREGLO' && d.terceroId === rem.terceroId && d.proceso === rem.proceso && d.motivo)
+          .map((d) => nombreMotivo(d.motivo))
+        return (
+          <div key={rem.id} style={{ border: '1px solid var(--line)', borderRadius: 8, padding: 12, marginBottom: 10 }}>
+            <p style={{ margin: '0 0 8px', fontSize: 17 }}>
+              N° {rem.numero} · <b>{num(n)}</b> prendas a <b>{nombreTercero(m, rem.terceroId)}</b>
+              <span className="muted"> · {NOMBRE_PROCESO[rem.proceso]}{mot.length ? ` · ${[...new Set(mot)].join(', ')}` : ''}</span>
+              {rem.fechaEstimadaRegreso && <><br />Debe volver: <b>{fecha(rem.fechaEstimadaRegreso)}</b></>}
+            </p>
+            <a className={`btn ${s.verde}`} style={{ width: '100%', display: 'flex', justifyContent: 'center', textDecoration: 'none' }}
+              href={linkWhatsApp(texto, telefono)} target="_blank" rel="noreferrer">
+              WhatsApp a {nombreTercero(m, rem.terceroId)}
+            </a>
+            {!tercero(m, rem.terceroId)?.telefono && <p className="muted" style={{ margin: '6px 0 0' }}>Sin teléfono guardado: WhatsApp te deja elegir el contacto.</p>}
+          </div>
+        )
+      })}
+    </div>
   )
 }
 

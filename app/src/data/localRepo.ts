@@ -9,9 +9,9 @@ import {
   puedeReasignarSatelite, validarIngreso, validarInspeccion, validarOrdenCorte, validarRemision,
 } from '../domain/validaciones'
 import {
-  PROCESOS,
+  DIAS_ARREGLO, PROCESOS,
   type CodigoBarras, type ConsumoRollo, type ErrorValidacion, type IngresoBodega, type InspeccionCalidad, type Insumo,
-  type Maestros, type MovimientoMaterial, type NuevaInspeccion, type NuevaOrdenCorte, type NuevaRemision,
+  type Maestros, type MotivoRechazo, type MovimientoMaterial, type NuevaInspeccion, type NuevaOrdenCorte, type NuevaRemision,
   type NuevoIngreso, type NuevoMovimientoMaterial, type NuevoRollo, type OrdenCorte, type Referencia, type Remision,
   type RolloTela, type Sku, type Tela, type Tercero, type TipoInsumo, type Tono,
 } from '../domain/types'
@@ -66,6 +66,38 @@ function estadoInicial(): Estado {
     version: 2, maestros: maestrosIniciales(), ordenes: [], remisiones: [], inspecciones: [], ingresos: [],
     rollos: [], movimientos: [], ultimoMovimiento: 0, codigos: [], catalogoCargado: false,
   }
+}
+
+const NOMBRE_MOTIVO: Record<MotivoRechazo, string> = {
+  COSTURA: 'costura', MANCHA: 'mancha', TONO: 'tono', TALLA: 'talla', GARRA: 'garra', BOTON: 'botón',
+  CREMALLERA: 'cremallera', OTRO: 'otro motivo',
+}
+
+/** Suma `dias` a una fecha 'YYYY-MM-DD'. */
+function sumarDias(f: string, dias: number): string {
+  return new Date(Date.parse(f) + dias * 86_400_000).toISOString().slice(0, 10)
+}
+
+/**
+ * ENVIO de arreglo (v3) por cada destino ARREGLO de la inspección: al tercero y proceso del destino, con sus líneas
+ * talla+tono, en la fecha de la inspección y con regreso estimado a DIAS_ARREGLO días.
+ */
+export function enviosDeArreglo(x: InspeccionCalidad): NuevaRemision[] {
+  const out: NuevaRemision[] = []
+  for (const d of x.destinos ?? []) {
+    if (d.tipo !== 'ARREGLO') continue
+    const lineas = (d.lineas ?? []).filter((l) => l.cantidad > 0).map((l) => ({ talla: l.talla, tono: l.tono, cantidad: l.cantidad }))
+    if (!lineas.length) continue
+    const total = lineas.reduce((t, l) => t + l.cantidad, 0)
+    const motivo = d.motivo ? ` por ${NOMBRE_MOTIVO[d.motivo] ?? d.motivo}` : ''
+    out.push({
+      ordenCorteId: x.ordenCorteId, tipo: 'ENVIO', proceso: d.proceso, terceroId: d.terceroId, fecha: x.fecha,
+      fechaEstimadaRegreso: sumarDias(x.fecha, DIAS_ARREGLO), lineas, arreglo: true, inspeccionId: x.id,
+      observaciones: `Arreglo${motivo} (${total} ${total === 1 ? 'prenda' : 'prendas'}) devuelto por calidad.`,
+      registradoPor: x.revisadoPor,
+    })
+  }
+  return out
 }
 
 /** Código legible para un insumo nuevo a partir del nombre: 'Cremallera azul 18 cm' → 'CREMALLERA-AZUL-18-CM'. */
@@ -534,7 +566,7 @@ export class LocalRepo implements Repo {
     const o = this.ordenViva(e, input.ordenCorteId)
     if (!input.registradoPor?.trim()) throw err('registradoPor', 'Escribe quién registra.')
     const m = this.movimientosDe(e, o.id)
-    lanzarSiHay(validarRemision(input, o, m.remisiones, e.maestros))
+    lanzarSiHay(validarRemision(input, o, m.remisiones, e.maestros, m.inspecciones))
     const conId = input.tipo === 'ENVIO' ? (input.insumos ?? []).filter((x) => x.insumoId && x.cantidad > 0) : []
     lanzarSiHay(conId.filter((x) => !e.maestros.insumos.some((i) => i.id === x.insumoId))
       .map((x) => ({ campo: 'insumos', mensaje: `El insumo ${x.insumo} no existe en el inventario.` })))
@@ -569,9 +601,24 @@ export class LocalRepo implements Repo {
     const o = this.ordenViva(e, input.ordenCorteId)
     if (!input.revisadoPor?.trim()) throw err('revisadoPor', 'Escribe quién revisó.')
     const m = this.movimientosDe(e, o.id)
-    lanzarSiHay(validarInspeccion(input, o, m.remisiones, m.inspecciones))
+    lanzarSiHay(validarInspeccion(input, o, m.remisiones, m.inspecciones, e.maestros))
     const x: InspeccionCalidad = { ...structuredClone(input), id: uuid(), creadoEn: ahora() }
+
+    // Remisiones de arreglo: un ENVIO por destino ARREGLO, validado contra el lote con la inspección ya incluida.
+    // Todo se arma sobre copias: si una falla no se guarda nada (ni la inspección ni las otras remisiones).
+    const inspecciones = [...m.inspecciones, x]
+    const remisiones = [...m.remisiones]
+    let numero = e.remisiones.reduce((mx, r) => Math.max(mx, r.numero), 0)
+    const nuevas: Remision[] = []
+    for (const envio of enviosDeArreglo(x)) {
+      lanzarSiHay(validarRemision(envio, o, remisiones, e.maestros, inspecciones))
+      const r: Remision = { ...envio, id: uuid(), numero: ++numero, creadoEn: ahora() }
+      remisiones.push(r)
+      nuevas.push(r)
+    }
+
     e.inspecciones.push(x)
+    e.remisiones.push(...nuevas)
     this.refrescarEstado(e, o)
     this.escribir(e)
     return structuredClone(x)

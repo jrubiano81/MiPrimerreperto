@@ -1,6 +1,5 @@
 import type {
-  Curva, Fecha, Insumo, InsumoEntregado, LineaCalidad, LineaFicha, LineaIngreso, LineaRemision, Maestros,
-  NuevoRollo, OrdenCorte, Proceso, Referencia, RolloTela, Tela, Tercero, Tono,
+  Curva, DestinoCalidad, Fecha, Insumo, InsumoEntregado, LineaCalidad, LineaFicha, LineaIngreso, LineaRemision, Maestros, MotivoRechazo, NuevoRollo, OrdenCorte, Proceso, Referencia, RolloTela, Tela, Tercero, Tono,
 } from '../domain/types'
 import type { Repo } from './repo'
 
@@ -268,6 +267,11 @@ interface PasoEjemplo {
   consumoRollosM?: number
   /** Metros que el último rollo usado queda en negativo (se anotó más tela de la que traía: hay que revisar el consumo). */
   pasarseM?: number
+  /**
+   * Calidad con arreglos y bajas (v3): arreglo al satélite (ya devuelto con 1 faltante y re-inspeccionado) y a la
+   * tintorería (todavía en su poder y atrasado), bajas cobradas a cada uno. Usa 4 fechas más en `dias`.
+   */
+  conArreglos?: boolean
 }
 
 function curvaDe(tallas: string[], cantidades: number[]): Curva {
@@ -328,7 +332,7 @@ const ENTRADAS_INSUMOS: [string, number][] = [
 ]
 
 /**
- * Carga rollos, compras de insumos y 8 órdenes de ejemplo en distintas etapas usando el repo
+ * Carga rollos, compras de insumos y 9 órdenes de ejemplo en distintas etapas usando el repo
  * (pasan por las mismas validaciones). Devuelve la lista de avisos de lo que no se pudo completar.
  */
 export async function datosDeEjemplo(repo: Repo): Promise<string[]> {
@@ -390,6 +394,14 @@ export async function datosDeEjemplo(repo: Repo): Promise<string[]> {
     {
       orden: nuevaOrden(3, 'SB', 'sat-wim', curvaDe(T_06_16, [10, 15, 20, 20, 15, 10]), 'tela-oslo', 70),
       hasta: 'CORTE', dias: [], reasignarA: 'sat-jsq',
+    },
+    // 9. Calidad con arreglos y bajas: el satélite ya devolvió su arreglo (le faltó 1 prenda) y se re-inspeccionó;
+    //    la tintorería todavía tiene el suyo y va atrasada. Bajas cobradas a cada uno.
+    //    120 cortadas = 2 faltante confección + 107 primera + 3 segunda + 3 bajas + 1 faltante arreglo + 4 en arreglo
+    //    (110 ingresadas: 103+2 de la primera revisión y 4+1 de la re-inspección).
+    {
+      orden: nuevaOrden(35, 'BR', 'sat-wim', curvaDe(T_06_16, [10, 20, 30, 30, 20, 10]), 'tela-magnun-azul-105', 137),
+      hasta: 'TERMINADO', dias: [2, 15, 17, 22, 23, 26, 27, 28, 32, 33, 34], tonos: ['MO', 'ME'], conArreglos: true,
     },
     // 8. Recién cortada: aún en sede. El último rollo traía menos metros de los facturados (queda en negativo).
     {
@@ -518,6 +530,10 @@ async function avanzar(repo: Repo, o: OrdenCorte, ej: PasoEjemplo, maestros: Mae
     ...base, tipo: 'RECIBO', proceso: 'ACABADO', terceroId: 'acab-pendiente', fecha: f(), lineas: recA, cierraEnvio: true,
   })
   if (!llega('TERMINADO')) return
+  if (ej.conArreglos) {
+    await calidadConArreglos(repo, o, recA, f)
+    return
+  }
 
   // Calidad: unas pocas de segunda.
   let segundas = 4
@@ -538,6 +554,88 @@ async function avanzar(repo: Repo, o: OrdenCorte, ej: PasoEjemplo, maestros: Mae
     if (l.segunda > 0) li.push({ talla: l.talla, tono: l.tono, cantidad: l.segunda, calidad: 'SEGUNDA' })
   }
   await repo.registrarIngreso({ ordenCorteId: o.id, fecha: f(), bodega: 'BODEGA', lineas: li, registradoPor: POR })
+}
+
+/** Una cantidad de una talla+tono con su destino en calidad. */
+type Marca = [talla: string, tono: string, cantidad: number]
+
+/**
+ * Calidad de un lote con arreglos y bajas (v3), todo por el repo:
+ * 1. Revisión: 2 de segunda, 6 a arreglo del satélite (costura) y 4 a arreglo de la tintorería (tono),
+ *    2 bajas del satélite y 1 de la tintorería. El repo crea solo las dos remisiones de arreglo.
+ * 2. Ingreso de primera y segunda.
+ * 3. El satélite devuelve 5 de las 6 y cierra: 1 queda como faltante de arreglo (se le cobra).
+ * 4. Re-inspección de las 5: 4 primera, 1 segunda. 5. Ingreso de esas.
+ * La tintorería se queda con 4 (su regreso estimado ya pasó: sale atrasada).
+ */
+async function calidadConArreglos(
+  repo: Repo, o: OrdenCorte, recA: LineaRemision[], f: () => Fecha,
+): Promise<void> {
+  const sat = o.sateliteId
+  const tin = 'tin-california'
+  const k = (talla: string, tono: string) => `${talla}|${tono}`
+  const segunda: Marca[] = [['14', 'MO', 1], ['16', 'ME', 1]]
+  const destinos: DestinoCalidad[] = [
+    { tipo: 'ARREGLO', terceroId: sat, proceso: 'CONFECCION', motivo: 'COSTURA', lineas: lin([['10', 'MO', 3], ['12', 'ME', 3]]) },
+    { tipo: 'ARREGLO', terceroId: tin, proceso: 'TINTORERIA', motivo: 'TONO', lineas: lin([['12', 'MO', 2], ['14', 'ME', 2]]) },
+    { tipo: 'BAJA', terceroId: sat, proceso: 'CONFECCION', motivo: 'OTRO', lineas: lin([['10', 'ME', 2]]) },
+    { tipo: 'BAJA', terceroId: tin, proceso: 'TINTORERIA', motivo: 'MANCHA', lineas: lin([['08', 'MO', 1]]) },
+  ]
+  const cuenta = (lista: { talla: string; tono: string; cantidad: number }[]) => {
+    const m = new Map<string, number>()
+    for (const x of lista) m.set(k(x.talla, x.tono), (m.get(k(x.talla, x.tono)) ?? 0) + x.cantidad)
+    return m
+  }
+  const seg = cuenta(lin(segunda))
+  const arr = cuenta(destinos.filter((d) => d.tipo === 'ARREGLO').flatMap((d) => d.lineas))
+  const baj = cuenta(destinos.filter((d) => d.tipo === 'BAJA').flatMap((d) => d.lineas))
+  const lc: LineaCalidad[] = porTallaTono(recA).map((x) => {
+    const c = k(x.talla, x.tono)
+    const s = seg.get(c) ?? 0, a = arr.get(c) ?? 0, b = baj.get(c) ?? 0
+    return { talla: x.talla, tono: x.tono, revisado: x.cantidad, primera: x.cantidad - s - a - b, segunda: s, arreglo: a, baja: b }
+  })
+  const motivos: Partial<Record<MotivoRechazo, number>> = { BOTON: 1, MANCHA: 1 }
+  for (const d of destinos) {
+    if (d.motivo) motivos[d.motivo] = (motivos[d.motivo] ?? 0) + d.lineas.reduce((t, l) => t + l.cantidad, 0)
+  }
+  await repo.registrarInspeccion({
+    ordenCorteId: o.id, fecha: f(), lineas: lc, motivos, responsableId: sat, destinos, revisadoPor: POR,
+    observaciones: 'Ejemplo: 6 con costura reventada vuelven al satélite y 4 disparejas de tono a la tintorería. ' +
+      '2 rotas (satélite) y 1 manchada de cloro (tintorería) quedan de baja.',
+  })
+  await ingresar(repo, o, lc, f())
+
+  // El satélite devuelve 5 de 6 y cierra: la que falta se le cobra.
+  const fRec = f()
+  await repo.registrarRemision({
+    ordenCorteId: o.id, tipo: 'RECIBO', proceso: 'CONFECCION', terceroId: sat, fecha: fRec, arreglo: true,
+    lineas: [{ talla: '10', tono: 'MO', cantidad: 3 }, { talla: '12', tono: 'ME', cantidad: 2 }], cierraEnvio: true,
+    observaciones: 'Devolvió 5 de 6 arreglos: 1 no apareció (se le cobra a precio por mayor).', registradoPor: POR,
+  })
+  // Re-inspección de lo que volvió del arreglo.
+  const lc2: LineaCalidad[] = [
+    { talla: '10', tono: 'MO', revisado: 3, primera: 3, segunda: 0, arreglo: 0, baja: 0 },
+    { talla: '12', tono: 'ME', revisado: 2, primera: 1, segunda: 1, arreglo: 0, baja: 0 },
+  ]
+  await repo.registrarInspeccion({
+    ordenCorteId: o.id, fecha: f(), lineas: lc2, motivos: { COSTURA: 1 }, responsableId: sat, revisadoPor: POR,
+    observaciones: 'Re-inspección del arreglo del satélite: 1 quedó con la costura marcada (segunda).',
+  })
+  await ingresar(repo, o, lc2, f())
+}
+
+function lin(ms: Marca[]): { talla: string; tono: string; cantidad: number }[] {
+  return ms.map(([talla, tono, cantidad]) => ({ talla, tono, cantidad }))
+}
+
+/** Ingresa a bodega la primera y la segunda de una revisión. */
+async function ingresar(repo: Repo, o: OrdenCorte, lc: LineaCalidad[], fecha: Fecha): Promise<void> {
+  const li: LineaIngreso[] = []
+  for (const l of lc) {
+    if (l.primera > 0) li.push({ talla: l.talla, tono: l.tono, cantidad: l.primera, calidad: 'PRIMERA' })
+    if (l.segunda > 0) li.push({ talla: l.talla, tono: l.tono, cantidad: l.segunda, calidad: 'SEGUNDA' })
+  }
+  await repo.registrarIngreso({ ordenCorteId: o.id, fecha, bodega: 'BODEGA', lineas: li, registradoPor: POR })
 }
 
 function diasDesdeCorte(o: OrdenCorte): number {

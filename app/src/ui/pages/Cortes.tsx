@@ -47,8 +47,18 @@ export default function Cortes() {
           const ter = p?.terceroId ? maestros.terceros.find((t) => t.id === p.terceroId) : undefined
           if (ter) etapa += ` · ${ter.nombre}`
           if (p?.atrasado) etapa += ' · ATRASADO'
+          const enArreglo = (bal.arreglos ?? []).filter((a) => a.enPoder > 0)
+          if (bal.etapaActual === 'ARREGLO') {
+            const nombres = [...new Set(enArreglo.map((a) => maestros.terceros.find((t) => t.id === a.terceroId)?.nombre ?? a.terceroId))]
+            if (nombres.length) etapa += ` · ${nombres.join(', ')}`
+            if (enArreglo.some((a) => a.atrasado)) etapa += ' · ATRASADO'
+          } else if ((bal.enArreglo ?? 0) > 0) {
+            etapa += ` · ${bal.enArreglo} en arreglo`
+          }
         }
-        return { o, bal, sat, ref, etapa, atrasado: bal?.procesos.some((p) => p.atrasado && p.enPoder > 0) ?? false }
+        const atrasado = (bal?.procesos.some((p) => p.atrasado && p.enPoder > 0) ?? false) ||
+          (bal?.arreglos ?? []).some((a) => a.atrasado && a.enPoder > 0)
+        return { o, bal, sat, ref, etapa, atrasado }
       })
   }, [datos, sateliteId, estado, buscar, verAnuladas])
 

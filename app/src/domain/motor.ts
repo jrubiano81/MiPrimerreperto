@@ -6,9 +6,10 @@
  * validaciones, liquidación, reportes y costos para que todos cuenten igual.
  */
 import type {
-  AvanceProceso, BalanceLote, Curva, EstadoLote, Fecha, IngresoBodega,
+  AvanceArreglo, AvanceProceso, BalanceLote, Curva, EstadoLote, Fecha, IngresoBodega,
   InspeccionCalidad, LineaRemision, OrdenCorte, Proceso, Remision, Tercero, TipoTercero, Tono,
 } from './types'
+import { DIAS_ARREGLO } from './types'
 
 // ---------- Nombres para mensajes ----------
 
@@ -44,6 +45,13 @@ export function diasEntre(desde: Fecha, hasta: Fecha): number {
   const a = Date.parse(`${desde.slice(0, 10)}T00:00:00Z`)
   const b = Date.parse(`${hasta.slice(0, 10)}T00:00:00Z`)
   return Math.round((b - a) / 86_400_000)
+}
+
+/** `fecha` + `dias` días calendario (YYYY-MM-DD). */
+export function sumarDiasFecha(fecha: Fecha, dias: number): Fecha {
+  const d = new Date(`${fecha.slice(0, 10)}T00:00:00Z`)
+  d.setUTCDate(d.getUTCDate() + dias)
+  return d.toISOString().slice(0, 10)
 }
 
 export function enRango(fecha: Fecha, desde?: Fecha, hasta?: Fecha): boolean {
@@ -181,6 +189,8 @@ export function ordenarRemisiones<T extends Pick<Remision, 'fecha'> & Partial<Pi
 export interface Cuenta {
   proceso: Proceso
   terceroId: string
+  /** true = cuenta de ARREGLO (remisiones con `arreglo: true`), siempre por talla + tono. */
+  arreglo?: boolean
   granularidad: Granularidad
   enviado: Conteo
   /** Recibido físico (buenas + defecto). */
@@ -208,11 +218,26 @@ export function enPoderCuenta(c: Cuenta): number {
  * cada ENVIO suma al saldo, cada RECIBO resta lo físico; un RECIBO con `cierraEnvio`
  * pasa todo el saldo pendiente a faltante y deja el saldo en 0.
  * (Si después se le vuelve a enviar al mismo tercero, la cuenta sigue desde 0.)
+ *
+ * Solo cuenta las remisiones NORMALES: las de arreglo (`arreglo: true`) van aparte en `cuentasArregloDeOrden`
+ * y no tocan el avance de los procesos.
  */
 export function cuentasDeOrden(orden: OrdenCorte, remisiones: Remision[]): { cuentas: Cuenta[]; cierres: Cierre[] } {
+  return llevarCuentas(orden, remisiones, false)
+}
+
+/**
+ * Cuentas de ARREGLO del lote con cada (proceso, tercero): mismas reglas de la cuenta corriente
+ * (ENVIO suma, RECIBO resta lo físico, `cierraEnvio` pasa el saldo a faltante), siempre por talla + tono.
+ */
+export function cuentasArregloDeOrden(orden: OrdenCorte, remisiones: Remision[]): { cuentas: Cuenta[]; cierres: Cierre[] } {
+  return llevarCuentas(orden, remisiones, true)
+}
+
+function llevarCuentas(orden: OrdenCorte, remisiones: Remision[], arreglo: boolean): { cuentas: Cuenta[]; cierres: Cierre[] } {
   const porLlave = new Map<string, Cuenta>()
   const cierres: Cierre[] = []
-  const propias = ordenarRemisiones(remisiones.filter((r) => r.ordenCorteId === orden.id))
+  const propias = ordenarRemisiones(remisiones.filter((r) => r.ordenCorteId === orden.id && Boolean(r.arreglo) === arreglo))
   for (const r of propias) {
     const llave = `${r.proceso}#${r.terceroId}`
     let c = porLlave.get(llave)
@@ -220,7 +245,7 @@ export function cuentasDeOrden(orden: OrdenCorte, remisiones: Remision[]): { cue
       c = {
         proceso: r.proceso,
         terceroId: r.terceroId,
-        granularidad: granularidadCuenta(orden.ruta, r.proceso),
+        granularidad: arreglo ? 'TT' : granularidadCuenta(orden.ruta, r.proceso),
         enviado: new Map(),
         recibido: new Map(),
         defecto: new Map(),
@@ -229,6 +254,7 @@ export function cuentasDeOrden(orden: OrdenCorte, remisiones: Remision[]): { cue
         envios: [],
         recibos: [],
       }
+      if (arreglo) c.arreglo = true
       porLlave.set(llave, c)
     }
     if (r.tipo === 'ENVIO') {
@@ -311,20 +337,25 @@ export function llegadoACalidad(orden: OrdenCorte, cuentas: Cuenta[]): Conteo {
 }
 
 export interface ConteoCalidad {
+  /** primera + segunda + arreglo + baja. */
   revisado: Conteo
   primera: Conteo
   segunda: Conteo
+  arreglo: Conteo
+  baja: Conteo
 }
 
 export function conteoInspecciones(ordenId: string, inspecciones: InspeccionCalidad[]): ConteoCalidad {
-  const res: ConteoCalidad = { revisado: new Map(), primera: new Map(), segunda: new Map() }
+  const res: ConteoCalidad = { revisado: new Map(), primera: new Map(), segunda: new Map(), arreglo: new Map(), baja: new Map() }
   for (const ins of inspecciones) {
     if (ins.ordenCorteId !== ordenId) continue
     for (const l of ins.lineas ?? []) {
       const k = claveCalidad(l.talla, l.tono ?? '')
-      sumar(res.revisado, k, num(l.primera) + num(l.segunda))
+      sumar(res.revisado, k, num(l.primera) + num(l.segunda) + num(l.arreglo) + num(l.baja))
       sumar(res.primera, k, num(l.primera))
       sumar(res.segunda, k, num(l.segunda))
+      sumar(res.arreglo, k, num(l.arreglo))
+      sumar(res.baja, k, num(l.baja))
     }
   }
   return res
@@ -342,16 +373,102 @@ export function conteoIngresos(ordenId: string, ingresos: IngresoBodega[]): { pr
   return res
 }
 
+// ---------- Arreglos ----------
+
+/** Llave de una cuenta / destino: proceso + tercero. */
+export function llaveTercero(proceso: Proceso, terceroId: string): string {
+  return `${proceso}#${terceroId}`
+}
+
+export function partesLlaveTercero(k: string): { proceso: Proceso; terceroId: string } {
+  const i = k.indexOf('#')
+  return { proceso: k.slice(0, i) as Proceso, terceroId: k.slice(i + 1) }
+}
+
+/** Lo marcado en calidad para un destino (ARREGLO o BAJA), por (proceso#tercero) y talla + tono. */
+export function marcadoDestinos(ordenId: string, inspecciones: InspeccionCalidad[], tipo: 'ARREGLO' | 'BAJA'): Map<string, Conteo> {
+  const res = new Map<string, Conteo>()
+  for (const ins of inspecciones) {
+    if (ins.ordenCorteId !== ordenId) continue
+    for (const d of ins.destinos ?? []) {
+      if (d.tipo !== tipo) continue
+      const llave = llaveTercero(d.proceso, d.terceroId)
+      let m = res.get(llave)
+      if (!m) res.set(llave, (m = new Map()))
+      for (const l of d.lineas ?? []) sumar(m, claveCalidad(l.talla, l.tono ?? ''), num(l.cantidad))
+    }
+  }
+  return res
+}
+
+/**
+ * Marcado para arreglo y aún sin remisión de ENVIO de arreglo, por (proceso#tercero) y talla + tono
+ * (nunca negativo).
+ */
+export function porEnviarArreglo(orden: OrdenCorte, inspecciones: InspeccionCalidad[], cuentasArreglo: Cuenta[]): Map<string, Conteo> {
+  const res = new Map<string, Conteo>()
+  for (const [llave, marcado] of marcadoDestinos(orden.id, inspecciones, 'ARREGLO')) {
+    const c = cuentasArreglo.find((x) => llaveTercero(x.proceso, x.terceroId) === llave)
+    const m: Conteo = new Map()
+    for (const [k, v] of marcado) {
+      const falta = v - (c?.enviado.get(k) ?? 0)
+      if (falta > 0) m.set(k, falta)
+    }
+    if (m.size > 0) res.set(llave, m)
+  }
+  return res
+}
+
+/** Lo que volvió (físico) de los arreglos, por talla + tono: vuelve a quedar pendiente de calidad. */
+export function recibidoDeArreglos(cuentasArreglo: Cuenta[]): Conteo {
+  const m: Conteo = new Map()
+  for (const c of cuentasArreglo) {
+    for (const [k, v] of c.recibido) {
+      const { talla, tono } = partesClave(k)
+      sumar(m, claveCalidad(talla, tono), v)
+    }
+  }
+  return m
+}
+
+/**
+ * Pendiente de calidad por talla + tono: lo que llegó del último proceso + lo que volvió de arreglos
+ * − lo revisado (primera + segunda + arreglo + baja). Solo claves con pendiente > 0.
+ */
+export function pendienteCalidadPorClave(
+  orden: OrdenCorte,
+  cuentas: Cuenta[],
+  cuentasArreglo: Cuenta[],
+  revisado: Conteo,
+): Conteo {
+  const total: Conteo = new Map()
+  for (const [k, v] of llegadoACalidad(orden, cuentas)) sumar(total, k, v)
+  for (const [k, v] of recibidoDeArreglos(cuentasArreglo)) sumar(total, k, v)
+  const res: Conteo = new Map()
+  for (const [k, v] of total) {
+    const p = v - (revisado.get(k) ?? 0)
+    if (p > 0) res.set(k, p)
+  }
+  return res
+}
+
 // ---------- Balance ----------
 
 export interface BalanceDetallado extends BalanceLote {
   cuentas: Cuenta[]
   cierres: Cierre[]
+  cuentasArreglo: Cuenta[]
+  cierresArreglo: Cierre[]
 }
 
 /**
  * Balance del lote. `terceros` es opcional: si viene, el atraso sin fecha estimada se mide
  * contra `diasEstimados` del tercero.
+ *
+ * Arreglos (v3): las remisiones con `arreglo: true` no cuentan en `procesos`; van en `arreglos` por
+ * (tercero, proceso). Lo que vuelve de arreglo queda otra vez pendiente de calidad. El lote solo queda
+ * TERMINADO cuando no hay nada en terceros, en arreglo, por enviar a arreglo ni pendiente de calidad,
+ * todo lo de primera/segunda ingresó y primera + segunda + bajas + faltanteTotal = cortado.
  */
 export function calcularBalance(
   orden: OrdenCorte,
@@ -362,6 +479,7 @@ export function calcularBalance(
   terceros?: Tercero[],
 ): BalanceDetallado {
   const { cuentas, cierres } = cuentasDeOrden(orden, remisiones)
+  const { cuentas: cuentasArreglo, cierres: cierresArreglo } = cuentasArregloDeOrden(orden, remisiones)
   const cortado = sumaCurva(orden.curva)
 
   const procesos: AvanceProceso[] = orden.ruta.map((proceso) => {
@@ -416,41 +534,65 @@ export function calcularBalance(
     }
   })
 
-  const llegado = llegadoACalidad(orden, cuentas)
+  // Arreglos por (tercero, proceso), en el orden de la ruta.
+  const arreglos: AvanceArreglo[] = [...cuentasArreglo]
+    .sort((a, b) => orden.ruta.indexOf(a.proceso) - orden.ruta.indexOf(b.proceso))
+    .map((c) => {
+      const enPoder = enPoderCuenta(c)
+      const envios = ordenarRemisiones(c.envios)
+      const ultimo = envios[envios.length - 1]
+      const fechaEstimadaRegreso = ultimo ? ultimo.fechaEstimadaRegreso || sumarDiasFecha(ultimo.fecha, DIAS_ARREGLO) : undefined
+      return {
+        terceroId: c.terceroId,
+        proceso: c.proceso,
+        enviado: totalConteo(c.enviado),
+        recibido: totalConteo(c.recibido),
+        faltante: totalConteo(c.faltante),
+        enPoder,
+        fechaEstimadaRegreso,
+        atrasado: enPoder > 0 && fechaEstimadaRegreso !== undefined && hoy.slice(0, 10) > fechaEstimadaRegreso.slice(0, 10),
+      }
+    })
+  const enArreglo = arreglos.reduce((s, a) => s + a.enPoder, 0)
+  let arregloPorEnviar = 0
+  for (const m of porEnviarArreglo(orden, inspecciones, cuentasArreglo).values()) arregloPorEnviar += totalConteo(m)
+
   const cal = conteoInspecciones(orden.id, inspecciones)
   const ing = conteoIngresos(orden.id, ingresos)
 
-  let pendienteCalidad = 0
-  for (const [k, v] of llegado) pendienteCalidad += Math.max(0, v - (cal.revisado.get(k) ?? 0))
+  const pendienteCalidad = totalConteo(pendienteCalidadPorClave(orden, cuentas, cuentasArreglo, cal.revisado))
   const primera = totalConteo(cal.primera)
   const segunda = totalConteo(cal.segunda)
-  const revisado = primera + segunda
+  const bajas = totalConteo(cal.baja)
   const ingresadoPrimera = totalConteo(ing.primera)
   const ingresadoSegunda = totalConteo(ing.segunda)
   const ingresado = ingresadoPrimera + ingresadoSegunda
-  const faltanteTotal = procesos.reduce((s, p) => s + p.faltante, 0)
+  const faltanteTotal = procesos.reduce((s, p) => s + p.faltante, 0) + arreglos.reduce((s, a) => s + a.faltante, 0)
 
   const hayEnvios = cuentas.some((c) => c.envios.length > 0 && orden.ruta.includes(c.proceso))
   const enPoderTotal = procesos.reduce((s, p) => s + p.enPoder, 0)
   const disponiblePosterior = procesos.slice(1).reduce((s, p) => s + p.disponibleParaEnviar, 0)
   const todoIngresado = ingresadoPrimera >= primera && ingresadoSegunda >= segunda
+  const nadaAfuera = enPoderTotal === 0 && enArreglo === 0 && arregloPorEnviar === 0
 
   let estado: EstadoLote
   if (orden.anulada) estado = 'ANULADO'
   else if (!hayEnvios) estado = 'CORTADO'
-  else if (enPoderTotal === 0 && disponiblePosterior === 0 && pendienteCalidad > 0) estado = 'EN_CALIDAD'
-  else if (enPoderTotal === 0 && pendienteCalidad === 0 && todoIngresado && cortado - faltanteTotal === revisado)
+  else if (nadaAfuera && disponiblePosterior === 0 && pendienteCalidad > 0) estado = 'EN_CALIDAD'
+  else if (nadaAfuera && pendienteCalidad === 0 && todoIngresado && primera + segunda + bajas + faltanteTotal === cortado)
     estado = 'TERMINADO'
   else estado = 'EN_PROCESO'
 
   let etapaActual: BalanceLote['etapaActual']
   if (!hayEnvios) etapaActual = 'CORTE'
   else if (estado === 'TERMINADO') etapaActual = 'BODEGA'
-  else if (enPoderTotal > 0) {
+  else if (enPoderTotal > 0 || enArreglo > 0) {
+    // Donde haya más prendas en poder de terceros; el arreglo gana solo si tiene más que cualquier proceso.
     let mejor = procesos[0]
     for (const p of procesos) if (p.enPoder >= mejor.enPoder) mejor = p
-    etapaActual = mejor.proceso
-  } else if (pendienteCalidad > 0 || revisado > ingresado) etapaActual = 'CALIDAD'
+    etapaActual = enArreglo > (mejor?.enPoder ?? 0) ? 'ARREGLO' : mejor.proceso
+  } else if (arregloPorEnviar > 0 && arregloPorEnviar >= pendienteCalidad) etapaActual = 'ARREGLO'
+  else if (pendienteCalidad > 0 || primera + segunda > ingresado) etapaActual = 'CALIDAD'
   else {
     // Nada en poder de terceros: las prendas esperan en sede después del último proceso al que se envió.
     const conEnvio = procesos.filter((p) => p.enviado > 0)
@@ -461,6 +603,10 @@ export function calcularBalance(
     ordenCorteId: orden.id,
     cortado,
     procesos,
+    arreglos,
+    enArreglo,
+    arregloPorEnviar,
+    bajas,
     pendienteCalidad,
     primera,
     segunda,
@@ -470,5 +616,7 @@ export function calcularBalance(
     etapaActual,
     cuentas,
     cierres,
+    cuentasArreglo,
+    cierresArreglo,
   }
 }

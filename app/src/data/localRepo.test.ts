@@ -3,7 +3,7 @@ import { beforeEach, describe, expect, it } from 'vitest'
 import { balanceLote } from '../domain/balance'
 import { saldoRollos, stockMateriales } from '../domain/materiales'
 import { CODIGOS_CATALOGO } from './codigosCatalogo'
-import type { NuevaOrdenCorte, NuevoRollo } from '../domain/types'
+import { DIAS_ARREGLO, type NuevaInspeccion, type NuevaOrdenCorte, type NuevoRollo } from '../domain/types'
 import { CLAVE_LOCAL, LocalRepo } from './localRepo'
 import { RepoError } from './repo'
 
@@ -17,6 +17,41 @@ const orden = (sateliteId = 'sat-wa', extra: Partial<NuevaOrdenCorte> = {}): Nue
 
 const rollo = (telaId: string, metros: number, anchoM: number): NuevoRollo => ({
   telaId, fechaEntrada: hoy(), metros, anchoM, factura: 'FE-1', partida: 'P1', registradoPor: 'Prueba',
+})
+
+const masDias = (f: string, n: number) => new Date(Date.parse(f) + n * 86_400_000).toISOString().slice(0, 10)
+
+/** Orden de 30 (06:10, 08:20) que ya pasó por confección, tintorería (todo MO) y acabados: 30 esperan calidad. */
+async function loteEnCalidad(repo: LocalRepo) {
+  const o = await repo.crearOrdenCorte(orden('sat-wa'))
+  const base = { ordenCorteId: o.id, fecha: hoy(), registradoPor: 'Prueba' }
+  const porTalla = [{ talla: '06', cantidad: 10 }, { talla: '08', cantidad: 20 }]
+  const conTono = porTalla.map((l) => ({ ...l, tono: 'MO' }))
+  await repo.registrarRemision({ ...base, tipo: 'ENVIO', proceso: 'CONFECCION', terceroId: 'sat-wa', lineas: porTalla })
+  await repo.registrarRemision({ ...base, tipo: 'RECIBO', proceso: 'CONFECCION', terceroId: 'sat-wa', lineas: porTalla })
+  await repo.registrarRemision({ ...base, tipo: 'ENVIO', proceso: 'TINTORERIA', terceroId: 'tin-california', lineas: conTono })
+  await repo.registrarRemision({ ...base, tipo: 'RECIBO', proceso: 'TINTORERIA', terceroId: 'tin-california', lineas: conTono })
+  await repo.registrarRemision({ ...base, tipo: 'ENVIO', proceso: 'ACABADO', terceroId: 'acab-pendiente', lineas: conTono })
+  await repo.registrarRemision({ ...base, tipo: 'RECIBO', proceso: 'ACABADO', terceroId: 'acab-pendiente', lineas: conTono })
+  return o
+}
+
+/**
+ * Revisión de los 30: 06 → 6 primera, 1 segunda, 2 arreglo (satélite), 1 baja (satélite);
+ * 08 → 17 primera, 3 arreglo (tintorería).
+ */
+const inspeccionConArreglos = (ordenCorteId: string): NuevaInspeccion => ({
+  ordenCorteId, fecha: hoy(), revisadoPor: 'Julián', responsableId: 'sat-wa',
+  lineas: [
+    { talla: '06', tono: 'MO', revisado: 10, primera: 6, segunda: 1, arreglo: 2, baja: 1 },
+    { talla: '08', tono: 'MO', revisado: 20, primera: 17, segunda: 0, arreglo: 3, baja: 0 },
+  ],
+  motivos: { COSTURA: 3, TONO: 3 },
+  destinos: [
+    { tipo: 'ARREGLO', terceroId: 'sat-wa', proceso: 'CONFECCION', motivo: 'COSTURA', lineas: [{ talla: '06', tono: 'MO', cantidad: 2 }] },
+    { tipo: 'ARREGLO', terceroId: 'tin-california', proceso: 'TINTORERIA', motivo: 'TONO', lineas: [{ talla: '08', tono: 'MO', cantidad: 3 }] },
+    { tipo: 'BAJA', terceroId: 'sat-wa', proceso: 'CONFECCION', motivo: 'COSTURA', lineas: [{ talla: '06', tono: 'MO', cantidad: 1 }] },
+  ],
 })
 
 describe('LocalRepo', () => {
@@ -258,6 +293,118 @@ describe('LocalRepo', () => {
     await expect(repo.registrarMovimientoMaterial({
       fecha: hoy(), tipo: 'ENTRADA', material: 'INSUMO', materialId: 'NO-EXISTE', cantidad: 5, registradoPor: 'Prueba',
     })).rejects.toBeInstanceOf(RepoError)
+  })
+
+  it('la inspección con arreglos crea las remisiones de arreglo en la misma operación', async () => {
+    const repo = new LocalRepo()
+    const o = await loteEnCalidad(repo)
+    const antes = (await repo.listarRemisiones()).length
+    const x = await repo.registrarInspeccion(inspeccionConArreglos(o.id))
+    const rems = await repo.listarRemisiones({ ordenCorteId: o.id })
+    expect(rems).toHaveLength(antes + 2)
+    const arr = rems.filter((r) => r.arreglo)
+    expect(arr.map((r) => r.numero)).toEqual([antes + 1, antes + 2])
+    expect(arr[0]).toMatchObject({
+      tipo: 'ENVIO', arreglo: true, inspeccionId: x.id, proceso: 'CONFECCION', terceroId: 'sat-wa', fecha: hoy(),
+      fechaEstimadaRegreso: masDias(hoy(), DIAS_ARREGLO), registradoPor: 'Julián',
+      lineas: [{ talla: '06', tono: 'MO', cantidad: 2 }],
+    })
+    expect(arr[0].observaciones).toMatch(/costura/)
+    expect(arr[1]).toMatchObject({
+      tipo: 'ENVIO', arreglo: true, inspeccionId: x.id, proceso: 'TINTORERIA', terceroId: 'tin-california',
+      lineas: [{ talla: '08', tono: 'MO', cantidad: 3 }],
+    })
+    // La baja no mueve inventario: no hay remisión para ella.
+    expect(arr.some((r) => r.lineas.some((l) => l.cantidad === 1))).toBe(false)
+    const bal = balanceLote(o, rems, await repo.listarInspecciones({ ordenCorteId: o.id }), [], hoy())
+    expect(bal).toMatchObject({ enArreglo: 5, arregloPorEnviar: 0, bajas: 1, primera: 23, segunda: 1, pendienteCalidad: 0 })
+    expect((await repo.getOrdenCorte(o.id))?.estado).toBe(bal.estado)
+  })
+
+  it('rechaza destinos que no cuadran sin guardar nada', async () => {
+    const repo = new LocalRepo()
+    const o = await loteEnCalidad(repo)
+    const guardado = localStorage.getItem(CLAVE_LOCAL)
+    const ok = inspeccionConArreglos(o.id)
+    const malos: NuevaInspeccion[] = [
+      // El arreglo de la línea 06 es 2 pero el destino solo manda 1.
+      { ...ok, destinos: ok.destinos!.map((d, i) => (i === 0 ? { ...d, lineas: [{ talla: '06', tono: 'MO', cantidad: 1 }] } : d)) },
+      // Sin destino para la baja.
+      { ...ok, destinos: ok.destinos!.filter((d) => d.tipo !== 'BAJA') },
+      // El segundo arreglo va a un tercero que no hace ese proceso (el primero sí está bien).
+      { ...ok, destinos: ok.destinos!.map((d, i) => (i === 1 ? { ...d, terceroId: 'sat-wa' } : d)) },
+      // El tercero no existe.
+      { ...ok, destinos: ok.destinos!.map((d, i) => (i === 1 ? { ...d, terceroId: 'no-existe' } : d)) },
+    ]
+    for (const malo of malos) {
+      await expect(repo.registrarInspeccion(malo)).rejects.toBeInstanceOf(RepoError)
+      expect(localStorage.getItem(CLAVE_LOCAL)).toBe(guardado)
+    }
+    expect(await repo.listarInspecciones({ ordenCorteId: o.id })).toHaveLength(0)
+    expect((await repo.listarRemisiones({ ordenCorteId: o.id })).some((r) => r.arreglo)).toBe(false)
+  })
+
+  it('recibe el arreglo con faltante y lo vuelve a pasar por calidad', async () => {
+    const repo = new LocalRepo()
+    const o = await loteEnCalidad(repo)
+    await repo.registrarInspeccion(inspeccionConArreglos(o.id))
+    const recibo = { ordenCorteId: o.id, tipo: 'RECIBO' as const, arreglo: true, fecha: hoy(), registradoPor: 'Prueba' }
+    // No se recibe más de lo que el tercero tiene en arreglo.
+    await expect(repo.registrarRemision({
+      ...recibo, proceso: 'CONFECCION', terceroId: 'sat-wa', lineas: [{ talla: '06', tono: 'MO', cantidad: 3 }],
+    })).rejects.toBeInstanceOf(RepoError)
+    // La tintorería devuelve 2 de 3 y cierra: 1 queda como faltante de arreglo.
+    await repo.registrarRemision({
+      ...recibo, proceso: 'TINTORERIA', terceroId: 'tin-california', cierraEnvio: true,
+      lineas: [{ talla: '08', tono: 'MO', cantidad: 2 }],
+    })
+    // Lo que volvió queda pendiente de calidad otra vez.
+    let bal = balanceLote(o, await repo.listarRemisiones({ ordenCorteId: o.id }), await repo.listarInspecciones({ ordenCorteId: o.id }), [], hoy())
+    expect(bal.pendienteCalidad).toBe(2)
+    expect(bal.enArreglo).toBe(2)
+    expect(bal.arreglos.find((a) => a.terceroId === 'tin-california')).toMatchObject({ enviado: 3, recibido: 2, faltante: 1, enPoder: 0 })
+    // No se revisa más de lo que volvió.
+    const re = (revisado: number, primera: number, segunda: number): NuevaInspeccion => ({
+      ordenCorteId: o.id, fecha: hoy(), revisadoPor: 'Julián', motivos: segunda ? { TONO: segunda } : {},
+      lineas: [{ talla: '08', tono: 'MO', revisado, primera, segunda, arreglo: 0, baja: 0 }],
+    })
+    await expect(repo.registrarInspeccion(re(3, 3, 0))).rejects.toBeInstanceOf(RepoError)
+    await repo.registrarInspeccion(re(2, 1, 1))
+    bal = balanceLote(o, await repo.listarRemisiones({ ordenCorteId: o.id }), await repo.listarInspecciones({ ordenCorteId: o.id }), [], hoy())
+    expect(bal).toMatchObject({ pendienteCalidad: 0, primera: 24, segunda: 2, bajas: 1, enArreglo: 2 })
+    // El satélite devuelve sus 2 y también se re-inspeccionan.
+    await repo.registrarRemision({
+      ...recibo, proceso: 'CONFECCION', terceroId: 'sat-wa', lineas: [{ talla: '06', tono: 'MO', cantidad: 2 }],
+    })
+    await repo.registrarInspeccion({
+      ordenCorteId: o.id, fecha: hoy(), revisadoPor: 'Julián', motivos: {},
+      lineas: [{ talla: '06', tono: 'MO', revisado: 2, primera: 2, segunda: 0, arreglo: 0, baja: 0 }],
+    })
+    bal = balanceLote(o, await repo.listarRemisiones({ ordenCorteId: o.id }), await repo.listarInspecciones({ ordenCorteId: o.id }), [], hoy())
+    expect(bal).toMatchObject({ pendienteCalidad: 0, primera: 26, segunda: 2, bajas: 1, enArreglo: 0 })
+    expect(bal.primera + bal.segunda + bal.bajas + 1).toBe(30)
+  })
+
+  it('el ejemplo trae un lote con arreglos, bajas y faltante de arreglo que cuadra', async () => {
+    const repo = new LocalRepo()
+    expect(await repo.cargarEjemplo()).toEqual([])
+    const rems = await repo.listarRemisiones()
+    const arr = rems.filter((r) => r.arreglo)
+    expect(arr.filter((r) => r.tipo === 'ENVIO').map((r) => r.proceso).sort()).toEqual(['CONFECCION', 'TINTORERIA'])
+    expect(arr.filter((r) => r.tipo === 'RECIBO')).toHaveLength(1)
+    const o = (await repo.listarOrdenesCorte()).find((x) => x.id === arr[0].ordenCorteId)!
+    const insps = await repo.listarInspecciones({ ordenCorteId: o.id })
+    expect(insps).toHaveLength(2)
+    const bal = balanceLote(
+      o, rems.filter((r) => r.ordenCorteId === o.id), insps, await repo.listarIngresos({ ordenCorteId: o.id }), hoy(),
+    )
+    expect(bal).toMatchObject({ cortado: 120, enArreglo: 4, bajas: 3, primera: 107, segunda: 3, ingresado: 110, pendienteCalidad: 0 })
+    const sat = bal.arreglos.find((a) => a.proceso === 'CONFECCION')!
+    const tin = bal.arreglos.find((a) => a.proceso === 'TINTORERIA')!
+    expect(sat).toMatchObject({ enviado: 6, recibido: 5, faltante: 1, enPoder: 0 })
+    expect(tin).toMatchObject({ enviado: 4, recibido: 0, enPoder: 4, atrasado: true })
+    // 2 faltante en confección + 1 faltante de arreglo + lo demás = lo cortado.
+    expect(bal.primera + bal.segunda + bal.bajas + bal.enArreglo + 2 + 1).toBe(bal.cortado)
   })
 
   it('precarga el catálogo de códigos de barras y asigna los nuevos en serie', async () => {

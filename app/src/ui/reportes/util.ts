@@ -93,7 +93,7 @@ export const CHIP_ESTADO: Record<EstadoLote, string> = {
 
 export const NOMBRE_ETAPA: Record<BalanceLote['etapaActual'], string> = {
   CORTE: 'En corte', CONFECCION: 'Confección', TINTORERIA: 'Tintorería', GARRA: 'Garra', ACABADO: 'Acabados',
-  CALIDAD: 'Calidad', BODEGA: 'Bodega',
+  CALIDAD: 'Calidad', ARREGLO: 'En arreglo', BODEGA: 'Bodega',
 }
 
 export const NOMBRE_TIPO = { SATELITE: 'Satélite', TINTORERIA: 'Tintorería', ACABADOS: 'Acabados' } as const

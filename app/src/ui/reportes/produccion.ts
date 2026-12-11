@@ -1,5 +1,5 @@
-import type { BalanceLote, OrdenCorte, Proceso } from '../../domain/types'
-import { terceroDeProceso } from './util'
+import type { BalanceLote, Fecha, OrdenCorte, Proceso, Remision } from '../../domain/types'
+import { diasEntre, terceroDeProceso } from './util'
 
 /** Una prenda en poder de un tercero, por lote y proceso. */
 export interface EnPoder {
@@ -41,4 +41,46 @@ export function cargaPorTercero(enPoder: EnPoder[]): Map<string, { unidades: num
     if (e.atrasado) c.atrasados.add(e.orden.id)
   }
   return m
+}
+
+/** Prendas de un lote que están en arreglo con un tercero (v3). */
+export interface EnArreglo {
+  orden: OrdenCorte
+  proceso: Proceso
+  terceroId: string
+  unidades: number
+  /** Días desde el primer envío de arreglo a ese tercero en este lote. */
+  dias: number | undefined
+  fechaEstimadaRegreso?: Fecha
+  /** Días que lleva vencido el regreso estimado (0 si no va tarde). */
+  diasTarde: number
+  atrasado: boolean
+}
+
+/** Todo lo que está hoy en arreglo con terceros, lote por lote. Los atrasados primero. */
+export function prendasEnArreglo(
+  ordenes: OrdenCorte[], balances: Map<string, BalanceLote>, remisiones: Remision[], hoyStr: Fecha,
+): EnArreglo[] {
+  const primerEnvio = new Map<string, Fecha>()
+  for (const r of remisiones) {
+    if (!r.arreglo || r.tipo !== 'ENVIO') continue
+    const k = `${r.ordenCorteId}|${r.terceroId}|${r.proceso}`
+    const f = primerEnvio.get(k)
+    if (!f || r.fecha < f) primerEnvio.set(k, r.fecha)
+  }
+  const out: EnArreglo[] = []
+  for (const o of ordenes) {
+    const b = balances.get(o.id)
+    for (const a of b?.arreglos ?? []) {
+      if (a.enPoder <= 0) continue
+      const desde = primerEnvio.get(`${o.id}|${a.terceroId}|${a.proceso}`)
+      const diasTarde = a.fechaEstimadaRegreso ? Math.max(0, diasEntre(a.fechaEstimadaRegreso, hoyStr)) : 0
+      out.push({
+        orden: o, proceso: a.proceso, terceroId: a.terceroId, unidades: a.enPoder,
+        dias: desde ? diasEntre(desde, hoyStr) : undefined,
+        fechaEstimadaRegreso: a.fechaEstimadaRegreso, diasTarde, atrasado: a.atrasado || diasTarde > 0,
+      })
+    }
+  }
+  return out.sort((x, y) => Number(y.atrasado) - Number(x.atrasado) || y.diasTarde - x.diasTarde || (y.dias ?? 0) - (x.dias ?? 0))
 }

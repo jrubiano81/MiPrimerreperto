@@ -49,14 +49,15 @@ export default function Pagos() {
       for (const t of elegidos) {
         const x = intentar(() => liquidarTercero(t.id, desde, hasta, datos.ordenes, datos.remisiones, datos.inspecciones, datos.maestros, opciones))
         if (!x.ok) { error ??= x.error; continue }
-        if (terceroId || x.v.lineas.length > 0 || x.v.descuentoFaltantes > 0 || x.v.descuentoSegundas > 0) liqs.push({ t, l: x.v })
+        if (terceroId || x.v.lineas.length > 0 || descuentos(x.v) > 0 || x.v.cobros.length > 0) liqs.push({ t, l: x.v })
       }
     }
     liqs.sort((a, b) => b.l.neto - a.l.neto)
     const tot = liqs.reduce((a, { l }) => ({
       unidades: a.unidades + l.unidades, bruto: a.bruto + l.bruto,
-      desc: a.desc + l.descuentoFaltantes + l.descuentoSegundas, neto: a.neto + l.neto,
-    }), { unidades: 0, bruto: 0, desc: 0, neto: 0 })
+      faltantes: a.faltantes + l.descuentoFaltantes, bajas: a.bajas + l.descuentoBajas,
+      otros: a.otros + l.descuentoSegundas, neto: a.neto + l.neto,
+    }), { unidades: 0, bruto: 0, faltantes: 0, bajas: 0, otros: 0, neto: 0 })
     return { liqs, tot, error }
   }, [datos, terceroId, desde, hasta, faltante, segunda])
 
@@ -67,7 +68,8 @@ export default function Pagos() {
     <section className="page">
       <h1>Pagos a terceros</h1>
       <p className="muted" style={{ marginTop: 0 }}>
-        Se paga lo recibido (buenas + con defecto) en las fechas elegidas por la tarifa del tercero.
+        Se paga lo recibido (buenas + con defecto) en las fechas elegidas por la tarifa del tercero. Lo que no devolvió
+        (faltante) y lo que dañó (baja) se le descuenta a precio por mayor. Los arreglos no se pagan otra vez.
       </p>
 
       <div className="panel no-print">
@@ -91,8 +93,8 @@ export default function Pagos() {
           <button type="button" className="btn" onClick={() => moverSemana(1)}>Semana siguiente ▶</button>
         </div>
         <div className={s.filtros} style={{ marginTop: 12 }}>
-          <label className={s.filtroAncho}>Descontar faltante a $ por prenda
-            <input inputMode="numeric" placeholder="0 = no descontar" value={faltante}
+          <label className={s.filtroAncho}>Cobrar faltante a $ por prenda
+            <input inputMode="numeric" placeholder="vacío = precio por mayor" value={faltante}
               onChange={(e) => setFaltante(e.target.value.replace(/\D/g, ''))} />
           </label>
           <label className={s.filtroAncho}>Descontar segunda a $ por prenda
@@ -111,20 +113,29 @@ export default function Pagos() {
           <div className={s.titulo}><h2>Total de la semana</h2><button type="button" className="btn no-print" onClick={() => window.print()}>Imprimir todo</button></div>
           <div className="scroll">
             <table>
-              <thead><tr><th>Tercero</th><th className="n">Und.</th><th className="n">Bruto</th><th className="n">Descuentos</th><th className="n">Neto</th></tr></thead>
+              <thead>
+                <tr>
+                  <th>Tercero</th><th className="n">Und.</th><th className="n">Bruto</th><th className="n">Faltantes</th>
+                  <th className="n">Dañadas</th>{r.tot.otros > 0 && <th className="n">Segundas</th>}<th className="n">Neto</th>
+                </tr>
+              </thead>
               <tbody>
                 {r.liqs.map(({ t, l }) => (
                   <tr key={t.id}>
                     <td>{t.prefijo && <span className="codigo">{t.prefijo} </span>}{t.nombre}</td>
                     <td className="n">{num(l.unidades)}</td>
                     <td className="n">{money(l.bruto)}</td>
-                    <td className="n">{money(l.descuentoFaltantes + l.descuentoSegundas)}</td>
-                    <td className="n"><b>{money(l.neto)}</b></td>
+                    <td className="n">{l.descuentoFaltantes > 0 ? `− ${money(l.descuentoFaltantes)}` : '—'}</td>
+                    <td className="n">{l.descuentoBajas > 0 ? `− ${money(l.descuentoBajas)}` : '—'}</td>
+                    {r.tot.otros > 0 && <td className="n">{l.descuentoSegundas > 0 ? `− ${money(l.descuentoSegundas)}` : '—'}</td>}
+                    <td className="n">{l.neto < 0 ? <span className="chip bad">Debe {money(-l.neto)}</span> : <b>{money(l.neto)}</b>}</td>
                   </tr>
                 ))}
                 <tr className={s.total}>
                   <td>Total</td><td className="n">{num(r.tot.unidades)}</td><td className="n">{money(r.tot.bruto)}</td>
-                  <td className="n">{money(r.tot.desc)}</td><td className="n">{money(r.tot.neto)}</td>
+                  <td className="n">{money(r.tot.faltantes)}</td><td className="n">{money(r.tot.bajas)}</td>
+                  {r.tot.otros > 0 && <td className="n">{money(r.tot.otros)}</td>}
+                  <td className="n">{money(r.tot.neto)}</td>
                 </tr>
               </tbody>
             </table>
@@ -151,6 +162,7 @@ function TarjetaLiquidacion({ t, l, oculta, onImprimir }: { t: Tercero; l: Liqui
   const sinTarifa = l.lineas.some((x) => !x.tarifa) || (l.lineas.length === 0 && !Object.values(t.tarifas).some((v) => (v ?? 0) > 0))
   const tel = telefonoWa(t.telefono)
   const texto = textoWhatsApp(t, l)
+  const cobros = l.cobros
   return (
     <div className={`panel ${s.liquidacion} ${oculta ? 'no-print' : ''}`}>
       <div className={s.titulo}>
@@ -190,12 +202,47 @@ function TarjetaLiquidacion({ t, l, oculta, onImprimir }: { t: Tercero; l: Liqui
           </table>
         </div>
       )}
+      {cobros.length > 0 && (
+        <>
+          <h3 style={{ fontSize: 15, margin: '12px 0 6px' }}>Descuentos: faltantes y dañadas (a precio por mayor)</h3>
+          <div className="scroll">
+            <table>
+              <thead>
+                <tr><th>Código</th><th>Ref.</th><th>Tipo</th><th>Fecha</th><th className="n">Und.</th><th className="n">Precio mayor</th><th className="n">Descuento</th></tr>
+              </thead>
+              <tbody>
+                {cobros.map((x, i) => (
+                  <tr key={`${x.ordenCorteId}-${x.tipo}-${x.fecha}-${i}`}>
+                    <td><Link className="codigo" to={`/lotes/${x.ordenCorteId}`}>{x.codigoSatelite}</Link></td>
+                    <td>{x.referenciaCod}</td>
+                    <td>{NOMBRE_COBRO[x.tipo]}</td>
+                    <td style={{ whiteSpace: 'nowrap' }}>{fecha(x.fecha)}</td>
+                    <td className="n">{num(x.unidades)}</td>
+                    <td className="n">{x.valorUnitario ? money(x.valorUnitario) : <span className="chip bad">$0</span>}</td>
+                    <td className="n" style={{ color: 'var(--bad)' }}>− {money(x.subtotal)}</td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          </div>
+          {cobros.some((x) => !x.valorUnitario) && (
+            <p className={s.aviso} style={{ marginTop: 8 }}>
+              Hay referencias sin precio por mayor (<Link className={s.link} to="/referencias">Referencias</Link>): ese descuento sale en $0.
+            </p>
+          )}
+        </>
+      )}
       <dl className={s.resumen}>
         <dt>Prendas</dt><dd>{num(l.unidades)}</dd>
         <dt>Bruto</dt><dd>{money(l.bruto)}</dd>
         {l.descuentoFaltantes > 0 && <><dt>Descuento faltantes</dt><dd style={{ color: 'var(--bad)' }}>− {money(l.descuentoFaltantes)}</dd></>}
+        {l.descuentoBajas > 0 && <><dt>Descuento dañadas</dt><dd style={{ color: 'var(--bad)' }}>− {money(l.descuentoBajas)}</dd></>}
         {l.descuentoSegundas > 0 && <><dt>Descuento segundas</dt><dd style={{ color: 'var(--bad)' }}>− {money(l.descuentoSegundas)}</dd></>}
-        <dt><b>Neto a pagar</b></dt><dd className={s.neto}>{money(l.neto)}</dd>
+        {l.neto < 0 ? (
+          <><dt><b>El tercero debe</b></dt><dd className={s.neto} style={{ color: 'var(--bad)' }}>{money(-l.neto)}</dd></>
+        ) : (
+          <><dt><b>Neto a pagar</b></dt><dd className={s.neto}>{money(l.neto)}</dd></>
+        )}
       </dl>
       <div className={`${s.botones} no-print`}>
         <button type="button" className="btn" onClick={onImprimir}>Imprimir</button>
@@ -216,6 +263,8 @@ function TarjetaLiquidacion({ t, l, oculta, onImprimir }: { t: Tercero; l: Liqui
 function textoWhatsApp(t: Tercero, l: Liquidacion): string {
   const lineas = l.lineas.map((x) =>
     `• ${x.codigoSatelite} ${x.referenciaCod} ${NOMBRE_PROCESO[x.proceso]} (${fecha(x.fechaRecibo)}): ${num(x.unidades)} × ${money(x.tarifa)} = ${money(x.subtotal)}`)
+  const cobros = l.cobros.map((x) =>
+    `• ${x.codigoSatelite} ${x.referenciaCod} ${NOMBRE_COBRO[x.tipo].toLowerCase()} (${fecha(x.fecha)}): ${num(x.unidades)} × ${money(x.valorUnitario)} = −${money(x.subtotal)}`)
   return [
     `*DF Jeans — Liquidación*`,
     `${t.nombre}`,
@@ -225,8 +274,14 @@ function textoWhatsApp(t: Tercero, l: Liquidacion): string {
     '',
     `Prendas: ${num(l.unidades)}`,
     `Bruto: ${money(l.bruto)}`,
+    ...(cobros.length > 0 ? ['', 'Descuentos (a precio por mayor):', ...cobros] : []),
     ...(l.descuentoFaltantes > 0 ? [`Descuento faltantes: −${money(l.descuentoFaltantes)}`] : []),
+    ...(l.descuentoBajas > 0 ? [`Descuento dañadas: −${money(l.descuentoBajas)}`] : []),
     ...(l.descuentoSegundas > 0 ? [`Descuento segundas: −${money(l.descuentoSegundas)}`] : []),
-    `*Neto a pagar: ${money(l.neto)}*`,
+    l.neto < 0 ? `*El tercero debe: ${money(-l.neto)}*` : `*Neto a pagar: ${money(l.neto)}*`,
   ].join('\n')
 }
+
+const NOMBRE_COBRO: Record<'FALTANTE' | 'BAJA', string> = { FALTANTE: 'Faltante', BAJA: 'Dañada' }
+
+const descuentos = (l: Liquidacion) => l.descuentoFaltantes + l.descuentoBajas + l.descuentoSegundas

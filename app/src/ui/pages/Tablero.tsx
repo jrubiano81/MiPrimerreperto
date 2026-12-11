@@ -5,7 +5,7 @@ import type { StockMaterial } from '../../domain/types'
 import { fecha, hoy, metros, num, NOMBRE_PROCESO } from '../format'
 import { useDatos } from '../hooks'
 import { AvisoCalculo, Barra, Estado, Kpi } from '../reportes/comunes'
-import { cargaPorTercero, prendasEnPoder } from '../reportes/produccion'
+import { cargaPorTercero, prendasEnArreglo, prendasEnPoder } from '../reportes/produccion'
 import { ordenesSinInsumos, type OrdenSinInsumos } from '../reportes/materialesUi'
 import { agruparPorOrden, calcularBalances, estadoDe, intentar, mapaTerceros, NOMBRE_TIPO } from '../reportes/util'
 import s from '../reportes/reportes.module.css'
@@ -25,7 +25,7 @@ export default function Tablero() {
     const suma = (procs: string[]) =>
       enPoder.filter((e) => procs.includes(e.proceso)).reduce((a, e) => a + e.unidades, 0)
 
-    let abiertos = 0, pendCalidad = 0, faltantes = 0
+    let abiertos = 0, pendCalidad = 0, faltantes = 0, arregloPorEnviar = 0, bajas = 0
     const lotesAtrasados = new Set<string>()
     for (const o of vivas) {
       const b = bal.porOrden.get(o.id)
@@ -34,12 +34,18 @@ export default function Tablero() {
       if (!b) continue
       pendCalidad += b.pendienteCalidad
       faltantes += b.faltanteTotal
+      arregloPorEnviar += b.arregloPorEnviar ?? 0
+      bajas += b.bajas ?? 0
       if (b.procesos.some((p) => p.atrasado)) lotesAtrasados.add(o.id)
     }
     const mes = hoyStr.slice(0, 7)
     const ingresadasMes = datos.ingresos
       .filter((i) => i.fecha.slice(0, 7) === mes)
       .reduce((a, i) => a + i.lineas.reduce((x, l) => x + l.cantidad, 0), 0)
+
+    const arreglos = prendasEnArreglo(vivas, bal.porOrden, datos.remisiones, hoyStr)
+    const enArreglo = arreglos.reduce((a, e) => a + e.unidades, 0)
+    const arreglosAtrasados = arreglos.filter((e) => e.atrasado).length
 
     const atrasados = enPoder.filter((e) => e.atrasado).sort((a, b) => (b.dias ?? 0) - (a.dias ?? 0))
 
@@ -72,6 +78,7 @@ export default function Tablero() {
       inventario,
       vivas, bal, terceros, abiertos, pendCalidad, faltantes, ingresadasMes, atrasados, filasCarga, maxCarga,
       ordenPorId, ultimos, lotesAtrasados: lotesAtrasados.size,
+      arreglos, enArreglo, arreglosAtrasados, arregloPorEnviar, bajas,
       enSatelites: suma(['CONFECCION', 'GARRA']), enTintoreria: suma(['TINTORERIA']), enAcabados: suma(['ACABADO']),
     }
   }, [datos, hoyStr])
@@ -108,7 +115,11 @@ export default function Tablero() {
         <Kpi valor={r.enTintoreria} texto="En tintorería" />
         <Kpi valor={r.enAcabados} texto="En acabados" />
         <Kpi valor={r.pendCalidad} texto="Pendientes de calidad" cobre={r.pendCalidad > 0} />
+        <Kpi valor={r.enArreglo} texto="En arreglo"
+          nota={r.arreglosAtrasados > 0 ? `${r.arreglosAtrasados} atrasado${r.arreglosAtrasados > 1 ? 's' : ''}` : 'con los terceros'}
+          alerta={r.arreglosAtrasados > 0} cobre={r.enArreglo > 0 && r.arreglosAtrasados === 0} />
         <Kpi valor={r.faltantes} texto="Faltantes (unidades)" nota="por reclamar a terceros" alerta={r.faltantes > 0} to="/pagos" />
+        <Kpi valor={r.bajas} texto="Dañadas (bajas)" nota="se cobran a precio por mayor" alerta={r.bajas > 0} to="/pagos" />
         <Kpi valor={r.lotesAtrasados} texto="Lotes atrasados" alerta={r.lotesAtrasados > 0} />
         <Kpi valor={r.ingresadasMes} texto="Ingresadas este mes" nota="a bodega" />
       </div>
@@ -134,6 +145,43 @@ export default function Tablero() {
                     <td>{NOMBRE_PROCESO[e.proceso]}</td>
                     <td className="n"><span className="chip bad">{e.dias ?? '—'}</span></td>
                     <td className="n">{num(e.unidades)}</td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          </div>
+        )}
+      </div>
+
+      <div className="panel" id="arreglos">
+        <div className={s.titulo}>
+          <h2>En arreglo</h2>
+          {r.arreglosAtrasados > 0 && <span className="chip bad">{r.arreglosAtrasados} atrasado{r.arreglosAtrasados > 1 ? 's' : ''}</span>}
+        </div>
+        {r.arregloPorEnviar > 0 && (
+          <p className={s.aviso}>Hay {num(r.arregloPorEnviar)} prendas marcadas para arreglo que todavía no tienen remisión de envío.</p>
+        )}
+        {r.arreglos.length === 0 ? (
+          <p className="muted" style={{ margin: 0 }}>Ninguna prenda en arreglo.</p>
+        ) : (
+          <div className="scroll">
+            <table>
+              <thead>
+                <tr><th>Código</th><th>Ref.</th><th>Tercero</th><th>Proceso</th><th className="n">Und.</th><th className="n">Días</th><th>Regreso</th></tr>
+              </thead>
+              <tbody>
+                {r.arreglos.map((e) => (
+                  <tr key={`${e.orden.id}-${e.terceroId}-${e.proceso}`}>
+                    <td><Link className="codigo" to={`/lotes/${e.orden.id}`}>{e.orden.codigoSatelite}</Link></td>
+                    <td>{e.orden.referenciaCod}</td>
+                    <td>{nombre(e.terceroId)}</td>
+                    <td>{NOMBRE_PROCESO[e.proceso]}</td>
+                    <td className="n">{num(e.unidades)}</td>
+                    <td className="n">{e.dias === undefined ? '—' : e.atrasado ? <span className="chip bad">{e.dias}</span> : e.dias}</td>
+                    <td style={{ whiteSpace: 'nowrap' }}>
+                      {e.fechaEstimadaRegreso ? fecha(e.fechaEstimadaRegreso) : '—'}
+                      {e.diasTarde > 0 && <> <span className="chip bad">+{e.diasTarde} d</span></>}
+                    </td>
                   </tr>
                 ))}
               </tbody>
@@ -182,7 +230,7 @@ export default function Tablero() {
               return (
                 <li key={m.id}>
                   <Link to={`/lotes/${m.ordenCorteId}`}>
-                    <span className={m.tipo === 'ENVIO' ? 'chip cu' : 'chip ok'}>{m.tipo === 'ENVIO' ? 'Envío' : 'Recibo'}</span>
+                    <span className={m.tipo === 'ENVIO' ? 'chip cu' : 'chip ok'}>{m.tipo === 'ENVIO' ? 'Envío' : 'Recibo'}{m.arreglo ? ' arreglo' : ''}</span>
                     <span className={s.mov}>
                       <span className="codigo">{o?.codigoSatelite ?? '—'}</span> · {NOMBRE_PROCESO[m.proceso]} · {nombre(m.terceroId)}
                       <small>{fecha(m.fecha)} · {num(und)} prendas{m.insumos?.length ? ' · con insumos' : ''}</small>

@@ -37,6 +37,7 @@ export const NOMBRE_ETAPA: Record<BalanceLote['etapaActual'], string> = {
   CORTE: 'En sede (cortado)',
   ...NOMBRE_PROCESO,
   CALIDAD: 'Calidad',
+  ARREGLO: 'En arreglo',
   BODEGA: 'Bodega',
 }
 

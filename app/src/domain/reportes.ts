@@ -1,10 +1,12 @@
 import type {
   COP, Fecha, IngresoBodega, InspeccionCalidad, Maestros, OrdenCorte, Remision,
 } from './types'
+import type { TipoTercero } from './types'
 import {
-  calcularBalance, conteoInspecciones, cuentasDeOrden, enPoderCuenta, enRango, fisico, num, partesClave,
+  calcularBalance, conteoInspecciones, cuentasArregloDeOrden, cuentasDeOrden, enPoderCuenta, enRango, fisico, num, partesClave,
   sumaCurva, sumar, totalConteo, type Conteo,
 } from './motor'
+import { cobrosTercero } from './liquidacion'
 
 export interface FilaCortesPorSatelite {
   sateliteId: string
@@ -18,6 +20,12 @@ export interface FilaCortesPorSatelite {
   segundas: number
   /** % de segundas sobre revisadas de sus lotes. */
   porcentajeSegunda: number
+  /** v3: prendas que calidad le devolvió para arreglo (destinos ARREGLO con este satélite, confección o garra). */
+  arreglos: number
+  /** v3: prendas que tiene hoy en arreglo. */
+  enArreglo: number
+  /** v3: prendas dañadas (destinos BAJA) de las que es responsable. */
+  bajas: number
   /** Promedio de días entre envío y recibo de confección. */
   diasPromedio: number | null
   atrasadas: number
@@ -33,6 +41,9 @@ const redondear1 = (n: number) => Math.round(n * 10) / 10
  * - enPoder y faltantes: confección + garra de ese satélite (la garra puede ser de lotes de otro satélite).
  * - diasPromedio: promedio (1 decimal) de días en confección de los lotes que ya no tiene en su poder.
  * - atrasadas: lotes con la confección atrasada (fecha de regreso vencida o más días que `diasEstimados`).
+ * - arreglos / bajas: lo que calidad le atribuyó (destinos con este satélite) en los lotes del filtro, de
+ *   cualquier satélite (la garra puede ser de lotes de otro). enArreglo: lo que tiene hoy en arreglo.
+ * - revisadas (para el %): primera + segunda de sus lotes (el arreglo no es un resultado final: se vuelve a revisar).
  */
 export function cortesPorSatelite(
   ordenes: OrdenCorte[],
@@ -48,6 +59,7 @@ export function cortesPorSatelite(
     orden: o,
     balance: calcularBalance(o, remisiones, inspecciones, ingresos, hoy, maestros.terceros),
     calidad: conteoInspecciones(o.id, inspecciones),
+    inspecciones: inspecciones.filter((i) => i.ordenCorteId === o.id),
   }))
 
   return maestros.terceros
@@ -57,12 +69,22 @@ export function cortesPorSatelite(
       let enPoder = 0
       let recibidas = 0
       let faltantes = 0
+      let arreglos = 0
+      let enArreglo = 0
+      let bajas = 0
       for (const d of datos) {
         for (const c of d.balance.cuentas) {
           if (c.terceroId !== sat.id || (c.proceso !== 'CONFECCION' && c.proceso !== 'GARRA')) continue
           enPoder += enPoderCuenta(c)
           faltantes += totalConteo(c.faltante)
           if (c.proceso === 'CONFECCION') recibidas += totalConteo(c.recibido)
+        }
+        for (const a of d.balance.arreglos) if (a.terceroId === sat.id) enArreglo += a.enPoder
+        const destinos = d.inspecciones.flatMap((i) => i.destinos ?? []).filter((x) => x.terceroId === sat.id)
+        for (const x of destinos) {
+          const q = (x.lineas ?? []).reduce((s, l) => s + num(l.cantidad), 0)
+          if (x.tipo === 'ARREGLO') arreglos += q
+          else if (x.tipo === 'BAJA') bajas += q
         }
       }
       let primera = 0
@@ -92,6 +114,9 @@ export function cortesPorSatelite(
         porcentajeSegunda: revisadas > 0 ? redondear1((segundas / revisadas) * 100) : 0,
         diasPromedio: dias.length ? redondear1(dias.reduce((s, x) => s + x, 0) / dias.length) : null,
         atrasadas,
+        arreglos,
+        enArreglo,
+        bajas,
       }
     })
 }
@@ -113,7 +138,7 @@ export interface ReporteTintoreria {
  * - `recibidas`: físico (buenas + defecto) de RECIBOS de tintorería cuya fecha está en el filtro.
  * - `enPoder`: lo que la tintorería tiene HOY por referencia y tono (no depende de las fechas).
  * - costoEstimado: enviadas × tarifa de TINTORERIA del tercero al que se envió.
- * Las órdenes anuladas no cuentan. `terceroId` filtra por tintorería.
+ * Las órdenes anuladas no cuentan. `terceroId` filtra por tintorería. Las remisiones de arreglo no cuentan.
  */
 export function reporteTintoreria(
   ordenes: OrdenCorte[],
@@ -132,7 +157,7 @@ export function reporteTintoreria(
 
   for (const r of remisiones) {
     const o = vigentes.get(r.ordenCorteId)
-    if (!o || r.proceso !== 'TINTORERIA' || !deTercero(r.terceroId)) continue
+    if (!o || r.arreglo || r.proceso !== 'TINTORERIA' || !deTercero(r.terceroId)) continue
     if (!enRango(r.fecha, filtro?.desde, filtro?.hasta)) continue
     if (r.tipo === 'ENVIO') {
       const tarifa = num(maestros.terceros.find((t) => t.id === r.terceroId)?.tarifas?.TINTORERIA)

@@ -12,7 +12,7 @@ import s from '../reportes/reportes.module.css'
 const TABS = [
   ['cortes', 'Cortes por satélite'],
   ['tintoreria', 'Tintorería'],
-  ['ordenes', 'Abiertas vs. cerradas'],
+  ['ordenes', 'Cumplimiento y calidad'],
   ['costos', 'Costo por lote'],
   ['eficiencia', 'Eficiencia de corte'],
 ] as const

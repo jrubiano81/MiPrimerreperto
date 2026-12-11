@@ -1,9 +1,10 @@
 /* Tipos y textos del flujo (sin componentes). */
 import type { ReactNode } from 'react'
 import type {
-  CodigoBarras, Curva, IngresoBodega, Maestros, NuevaInspeccion, NuevaRemision, NuevoIngreso, OrdenCorte, Referencia, Talla,
+  CodigoBarras, Curva, IngresoBodega, InspeccionCalidad, Maestros, MotivoRechazo, NuevaInspeccion, NuevaRemision,
+  NuevoIngreso, OrdenCorte, Proceso, Referencia, Remision, Talla,
 } from '../../domain/types'
-import { fecha, NOMBRE_PROCESO } from '../format'
+import { fecha, money, NOMBRE_PROCESO } from '../format'
 import type { Datos } from '../hooks'
 import { clave, curvaTexto, etiquetaClave, nombreTercero, nombreTono, tercero } from './estado'
 
@@ -25,6 +26,8 @@ export interface Borrador {
   respaldo?: string[]
   /** Se puede guardar sin cantidades (recibo que solo cierra la entrega). */
   permiteCero?: boolean
+  /** Líneas extra para el WhatsApp (ej. el cobro de lo que no devolvió de arreglo). */
+  notas?: string[]
 }
 
 export interface Ctx {
@@ -41,6 +44,30 @@ export interface Resultado {
   /** Solo ingreso a bodega: el ingreso guardado y los códigos de barras de sus SKUs. */
   ingreso?: IngresoBodega
   codigos?: CodigoBarras[]
+  /** Solo calidad: la inspección guardada (para buscar las remisiones de arreglo que creó el Repo). */
+  inspeccion?: InspeccionCalidad
+  notas?: string[]
+}
+
+export const nombreMotivo = (c?: string) => (c ? MOTIVOS.find((z) => z[0] === c)?.[1] ?? c : '')
+
+/** Motivos con que calidad mandó a arreglo a este tercero (de una inspección o de todas las del lote). */
+export function motivosArreglo(
+  inspecciones: InspeccionCalidad[], ordenCorteId: string, proceso: Proceso, terceroId: string, inspeccionId?: string,
+): MotivoRechazo[] {
+  const r: MotivoRechazo[] = []
+  for (const i of inspecciones) {
+    if (i.ordenCorteId !== ordenCorteId || (inspeccionId && i.id !== inspeccionId)) continue
+    for (const d of i.destinos ?? []) {
+      if (d.tipo === 'ARREGLO' && d.proceso === proceso && d.terceroId === terceroId && d.motivo && !r.includes(d.motivo)) r.push(d.motivo)
+    }
+  }
+  return r
+}
+
+/** Texto de WhatsApp de una remisión ya guardada (ej. las de arreglo que crea el Repo al guardar calidad). */
+export function textoRemision(rem: Remision, ctx: Ctx): { texto: string; telefono?: string } {
+  return textoMovimiento({ movimiento: { kind: 'remision', input: rem }, titular: '', numero: rem.numero }, ctx)
 }
 
 /** Agrupa líneas (fila → curva) para mostrar o mandar por WhatsApp. */
@@ -70,13 +97,19 @@ export function textoMovimiento(r: Resultado, ctx: Ctx): { texto: string; telefo
     const x = mov.input
     const t = tercero(m, x.terceroId)
     const envio = x.tipo === 'ENVIO'
-    lineas.push(`*DF Jeans — ${envio ? 'Remisión de envío' : 'Constancia de recibo'}${r.numero ? ` N° ${r.numero}` : ''}*`)
+    const arreglo = !!x.arreglo
+    const doc = arreglo ? (envio ? 'Remisión de ARREGLO' : 'Recibo de ARREGLO') : envio ? 'Remisión de envío' : 'Constancia de recibo'
+    lineas.push(`*DF Jeans — ${doc}${r.numero ? ` N° ${r.numero}` : ''}*`)
     lineas.push(`Lote: *${orden.codigoSatelite}* · ${refTxt}`)
-    lineas.push(`Proceso: ${NOMBRE_PROCESO[x.proceso]}`)
+    lineas.push(arreglo ? `Arreglo de ${NOMBRE_PROCESO[x.proceso].toLowerCase()}` : `Proceso: ${NOMBRE_PROCESO[x.proceso]}`)
+    if (arreglo) {
+      const mot = motivosArreglo(datos.inspecciones, orden.id, x.proceso, x.terceroId, envio ? x.inspeccionId : undefined)
+      if (mot.length) lineas.push(`Motivo: *${mot.map(nombreMotivo).join(', ')}*`)
+    }
     lineas.push(`${envio ? 'Para' : 'De'}: ${t?.nombre ?? '—'}`)
     lineas.push(`Fecha: ${fecha(x.fecha)}`)
     if (x.fechaEstimadaRegreso) lineas.push(`Regreso: *${fecha(x.fechaEstimadaRegreso)}*`)
-    lineas.push('', envio ? 'Curva enviada:' : 'Curva recibida (buenas):')
+    lineas.push('', envio ? (arreglo ? 'Prendas para arreglar:' : 'Curva enviada:') : arreglo ? 'Devuelve arregladas:' : 'Curva recibida (buenas):')
     const g = agrupar(x.lineas, (l) => clave(l.tono), (l) => l.talla, (l) => l.cantidad)
     for (const [k, c] of Object.entries(g)) {
       const tot = Object.values(c).reduce((a, b) => a + b, 0)
@@ -98,6 +131,14 @@ export function textoMovimiento(r: Resultado, ctx: Ctx): { texto: string; telefo
     } else {
       lineas.push(`*Total: ${total} piezas*`)
     }
+    if (arreglo) {
+      lineas.push('', 'Este arreglo NO se paga: corre por cuenta del taller.')
+      if (envio) {
+        const pm = ref?.precioMayor
+        lineas.push(`Lo que no se arregle o no se devuelva se cobra a precio por mayor${pm ? ` (${money(pm)} c/u)` : ''}.`)
+      }
+    }
+    for (const n of r.notas ?? []) lineas.push(n)
     const ins = (x.insumos ?? []).filter((i) => i.cantidad > 0)
     if (ins.length) {
       lineas.push('', '*Insumos entregados:*')
@@ -115,8 +156,18 @@ export function textoMovimiento(r: Resultado, ctx: Ctx): { texto: string; telefo
     const x = mov.input
     const p = x.lineas.reduce((a, l) => a + l.primera, 0)
     const sg = x.lineas.reduce((a, l) => a + l.segunda, 0)
+    const ar = x.lineas.reduce((a, l) => a + (l.arreglo ?? 0), 0)
+    const bj = x.lineas.reduce((a, l) => a + (l.baja ?? 0), 0)
     lineas.push(`*DF Jeans — Calidad lote ${orden.codigoSatelite}*`, `${refTxt} · ${fecha(x.fecha)}`)
-    lineas.push(`Revisadas: ${p + sg} · Primera: *${p}* · Segunda: *${sg}*`)
+    lineas.push(`Revisadas: ${p + sg + ar + bj} · Primera: *${p}* · Segunda: *${sg}*${ar ? ` · Arreglo: *${ar}*` : ''}${bj ? ` · Dañadas: *${bj}*` : ''}`)
+    for (const d of x.destinos ?? []) {
+      const n = d.lineas.reduce((a, l) => a + l.cantidad, 0)
+      if (n <= 0) continue
+      const mot = d.motivo ? ` (${nombreMotivo(d.motivo)})` : ''
+      lineas.push(d.tipo === 'ARREGLO'
+        ? `Arreglo: ${n} a ${nombreTercero(m, d.terceroId)} — ${NOMBRE_PROCESO[d.proceso].toLowerCase()}${mot}`
+        : `Dañadas: ${n} cobro a ${nombreTercero(m, d.terceroId)}${ref?.precioMayor ? ` ${money(n * ref.precioMayor)}` : ''}${mot}`)
+    }
     const mot = Object.entries(x.motivos).filter(([, n]) => (n ?? 0) > 0)
     if (mot.length) lineas.push(`Motivos: ${mot.map(([k, n]) => `${MOTIVOS.find((z) => z[0] === k)?.[1] ?? k} ${n}`).join(', ')}`)
     if (x.responsableId) lineas.push(`Responsable de la segunda: ${nombreTercero(m, x.responsableId)}`)

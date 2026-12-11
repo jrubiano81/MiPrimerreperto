@@ -6,8 +6,8 @@
  */
 import { balanceLote } from '../../domain/balance'
 import type {
-  AvanceProceso, BalanceLote, Curva, IngresoBodega, InspeccionCalidad, Maestros, OrdenCorte, Proceso,
-  Referencia, Remision, Talla, Tercero,
+  AvanceArreglo, AvanceProceso, BalanceLote, Curva, IngresoBodega, InspeccionCalidad, Maestros, MotivoRechazo,
+  OrdenCorte, Proceso, Referencia, Remision, Talla, Tercero,
 } from '../../domain/types'
 
 /** Clave de una fila: el tono ('' antes de tintorería). Desde v2 no hay bases: la curva es solo por talla. */
@@ -64,8 +64,44 @@ export interface EstadoProceso {
   fechaEstimadaRegreso?: string
 }
 
+/** Prendas de un lote en arreglo con un tercero (v3), con detalle por tono y talla. */
+export interface EstadoArreglo {
+  terceroId: string
+  proceso: Proceso
+  /** Clave para buscarlo: `${proceso}|${terceroId}`. */
+  key: string
+  enviado: Mapa
+  /** Lo que devolvió (buenas + con defecto): vuelve a calidad. */
+  recibido: Mapa
+  enPoder: Mapa
+  /** No lo devolvió y cerró: se cobra a precio por mayor. */
+  faltante: Mapa
+  primeraFechaEnvio?: string
+  ultimaFechaRecibo?: string
+  fechaEstimadaRegreso?: string
+  /** Motivos con que calidad lo mandó (de las inspecciones). */
+  motivos: MotivoRechazo[]
+}
+
+/** Prendas dañadas (bajas) que se le cobran a un tercero (v3). */
+export interface BajaResponsable {
+  terceroId: string
+  proceso: Proceso
+  cantidad: number
+  motivos: MotivoRechazo[]
+}
+
 export interface EstadoLote {
   procesos: EstadoProceso[]
+  /** v3: arreglos por tercero y proceso (los que tienen movimiento). */
+  arreglos: EstadoArreglo[]
+  /** v3: marcado para arreglo en calidad y aún sin remisión de envío (normalmente vacío: el Repo la crea sola). */
+  arregloPorEnviar: Record<string, Curva>
+  /** v3: dañadas por responsable. */
+  bajasPorTercero: BajaResponsable[]
+  bajas: number
+  /** v3: total marcado para arreglo en todas las inspecciones. */
+  arreglo: number
   /** Por tono ('' si no pasó por tintorería) y talla: lo que volvió del último proceso y no se ha revisado. */
   pendienteCalidad: Record<string, Curva>
   /** Primera y segunda aprobadas que aún no entran a bodega, por tono y talla. */
@@ -82,7 +118,9 @@ export const tonoDeClave = (k: Clave) => deClave(k).tono ?? ''
 export function estadoLote(
   orden: OrdenCorte, remisiones: Remision[], inspecciones: InspeccionCalidad[], ingresos: IngresoBodega[],
 ): EstadoLote {
-  const propias = remisiones.filter((r) => r.ordenCorteId === orden.id).sort((a, b) => (a.fecha !== b.fecha ? (a.fecha < b.fecha ? -1 : 1) : a.numero - b.numero))
+  const delLote = remisiones.filter((r) => r.ordenCorteId === orden.id).sort((a, b) => (a.fecha !== b.fecha ? (a.fecha < b.fecha ? -1 : 1) : a.numero - b.numero))
+  // Las remisiones de arreglo no cuentan en el avance normal del proceso.
+  const propias = delLote.filter((r) => !r.arreglo)
   const procesos: EstadoProceso[] = []
   let anterior: Mapa = {}
   for (const [t, n] of Object.entries(orden.curva ?? {})) if (typeof n === 'number') add(anterior, '', t, n)
@@ -131,17 +169,74 @@ export function estadoLote(
     anterior = salida
   }
 
-  // Calidad: lo que salió del último proceso (por tono) menos lo revisado.
+  // Arreglos: lo que calidad devolvió al tercero que lo dañó, y lo que este ha devuelto.
+  const insps = inspecciones.filter((x) => x.ordenCorteId === orden.id)
+  const arreglos: EstadoArreglo[] = []
+  const arregloDe = (proceso: Proceso, terceroId: string) => {
+    const key = `${proceso}|${terceroId}`
+    let a = arreglos.find((x) => x.key === key)
+    if (!a) {
+      a = { terceroId, proceso, key, enviado: {}, recibido: {}, enPoder: {}, faltante: {}, motivos: [] }
+      arreglos.push(a)
+    }
+    return a
+  }
+  const arregloEnviado: Mapa = {}
+  for (const r of delLote.filter((x) => x.arreglo)) {
+    const a = arregloDe(r.proceso, r.terceroId)
+    for (const l of r.lineas) {
+      const k = tonoDeClave(clave(l.tono))
+      if (r.tipo === 'ENVIO') {
+        add(a.enviado, k, l.talla, l.cantidad); add(a.enPoder, k, l.talla, l.cantidad); add(arregloEnviado, k, l.talla, l.cantidad)
+      } else {
+        const n = l.cantidad + (l.defecto ?? 0)
+        add(a.recibido, k, l.talla, n); add(a.enPoder, k, l.talla, -n)
+      }
+    }
+    if (r.tipo === 'ENVIO') {
+      if (!a.primeraFechaEnvio || r.fecha < a.primeraFechaEnvio) a.primeraFechaEnvio = r.fecha
+      if (r.fechaEstimadaRegreso && (!a.fechaEstimadaRegreso || r.fechaEstimadaRegreso > a.fechaEstimadaRegreso)) {
+        a.fechaEstimadaRegreso = r.fechaEstimadaRegreso
+      }
+    } else {
+      if (!a.ultimaFechaRecibo || r.fecha > a.ultimaFechaRecibo) a.ultimaFechaRecibo = r.fecha
+      if (r.cierraEnvio) {
+        for (const [k, c] of Object.entries(a.enPoder)) for (const [t, n] of Object.entries(c)) if (n > 0) add(a.faltante, k, t, n)
+        a.enPoder = {}
+      }
+    }
+  }
+  for (const a of arreglos) a.enPoder = limpiar(a.enPoder)
+  const bajasPorTercero: BajaResponsable[] = []
+  for (const i of insps) {
+    for (const d of i.destinos ?? []) {
+      const n = d.lineas.reduce((s, l) => s + (l.cantidad || 0), 0)
+      if (d.tipo === 'ARREGLO') {
+        const a = arreglos.find((x) => x.key === `${d.proceso}|${d.terceroId}`)
+        if (a && d.motivo && !a.motivos.includes(d.motivo)) a.motivos.push(d.motivo)
+        continue
+      }
+      let b = bajasPorTercero.find((x) => x.terceroId === d.terceroId && x.proceso === d.proceso)
+      if (!b) bajasPorTercero.push(b = { terceroId: d.terceroId, proceso: d.proceso, cantidad: 0, motivos: [] })
+      b.cantidad += n
+      if (d.motivo && !b.motivos.includes(d.motivo)) b.motivos.push(d.motivo)
+    }
+  }
+
+  // Calidad: lo que salió del último proceso (por tono) + lo que volvió de arreglo, menos lo revisado.
   const llegado: Record<string, Curva> = {}
   for (const [k, c] of Object.entries(anterior)) for (const [t, n] of Object.entries(c)) add(llegado, tonoDeClave(k), t, n)
+  for (const a of arreglos) for (const [k, c] of Object.entries(a.recibido)) for (const [t, n] of Object.entries(c)) add(llegado, k, t, n)
   const revisadoM: Record<string, Curva> = {}
-  const prim: Record<string, Curva> = {}, seg: Record<string, Curva> = {}
-  let revisado = 0, primera = 0, segunda = 0
-  for (const i of inspecciones.filter((x) => x.ordenCorteId === orden.id)) {
+  const prim: Record<string, Curva> = {}, seg: Record<string, Curva> = {}, arrM: Record<string, Curva> = {}
+  let revisado = 0, primera = 0, segunda = 0, arreglo = 0, bajas = 0
+  for (const i of insps) {
     for (const l of i.lineas) {
       add(revisadoM, l.tono, l.talla, l.revisado); revisado += l.revisado
       add(prim, l.tono, l.talla, l.primera); primera += l.primera
       add(seg, l.tono, l.talla, l.segunda); segunda += l.segunda
+      add(arrM, l.tono, l.talla, l.arreglo ?? 0); arreglo += l.arreglo ?? 0
+      bajas += l.baja ?? 0
     }
   }
   const ingP: Record<string, Curva> = {}, ingS: Record<string, Curva> = {}
@@ -154,6 +249,7 @@ export function estadoLote(
   }
   return {
     procesos,
+    arreglos, arregloPorEnviar: restar(arrM, arregloEnviado), bajasPorTercero, bajas, arreglo,
     pendienteCalidad: restar(llegado, revisadoM),
     pendienteIngreso: { PRIMERA: restar(prim, ingP), SEGUNDA: restar(seg, ingS) },
     revisado, primera, segunda, ingresado,
@@ -180,7 +276,17 @@ export function balanceSeguro(
       inspecciones.filter((i) => i.ordenCorteId === orden.id), ingresos.filter((g) => g.ordenCorteId === orden.id), hoy,
       terceros,
     )
-    return { balance: b, deDomain: true }
+    // Si el balance de domain aún no trae los campos de arreglo (v3), se completan aquí.
+    const arreglos = Array.isArray(b.arreglos) ? b.arreglos : avanceArreglos(est, hoy)
+    return {
+      balance: {
+        ...b, arreglos,
+        enArreglo: b.enArreglo ?? arreglos.reduce((s, a) => s + a.enPoder, 0),
+        arregloPorEnviar: b.arregloPorEnviar ?? sumaMapa(est.arregloPorEnviar),
+        bajas: b.bajas ?? est.bajas,
+      },
+      deDomain: true,
+    }
   } catch {
     const cortado = sumaCurva(orden.curva)
     const procesos: AvanceProceso[] = est.procesos.map((p) => {
@@ -209,17 +315,41 @@ export function balanceSeguro(
     let etapaActual: BalanceLote['etapaActual'] = 'CORTE'
     let max = procesos[0]?.disponibleParaEnviar ?? 0
     for (const p of procesos) if (p.enPoder > max) { max = p.enPoder; etapaActual = p.proceso }
+    const arreglos = avanceArreglos(est, hoy)
+    const enArreglo = arreglos.reduce((s, a) => s + a.enPoder, 0)
+    const arregloPorEnviar = sumaMapa(est.arregloPorEnviar)
     if (pendienteCalidad > max) { max = pendienteCalidad; etapaActual = 'CALIDAD' }
+    if (enArreglo + arregloPorEnviar > max) { max = enArreglo + arregloPorEnviar; etapaActual = 'ARREGLO' }
     if (est.ingresado > max) etapaActual = 'BODEGA'
+    const faltanteArreglo = arreglos.reduce((s, a) => s + a.faltante, 0)
+    const estadoFinal = estado === 'TERMINADO' && enArreglo + arregloPorEnviar > 0 ? 'EN_CALIDAD' : estado
     return {
       deDomain: false,
       balance: {
-        ordenCorteId: orden.id, cortado, procesos, pendienteCalidad, primera: est.primera, segunda: est.segunda,
-        ingresado: est.ingresado, faltanteTotal, estado, etapaActual,
+        ordenCorteId: orden.id, cortado, procesos, arreglos, enArreglo, arregloPorEnviar, bajas: est.bajas,
+        pendienteCalidad, primera: est.primera, segunda: est.segunda,
+        ingresado: est.ingresado, faltanteTotal: faltanteTotal + faltanteArreglo, estado: estadoFinal, etapaActual,
       },
     }
   }
 }
+
+/** Resumen de arreglos por tercero (mismo cálculo que domain, para el respaldo). */
+export function avanceArreglos(est: EstadoLote, hoy: string): AvanceArreglo[] {
+  return est.arreglos.map((a) => {
+    const enPoder = sumaMapa(a.enPoder)
+    return {
+      terceroId: a.terceroId, proceso: a.proceso,
+      enviado: sumaMapa(a.enviado), recibido: sumaMapa(a.recibido), faltante: sumaMapa(a.faltante), enPoder,
+      fechaEstimadaRegreso: a.fechaEstimadaRegreso,
+      atrasado: enPoder > 0 && !!a.fechaEstimadaRegreso && hoy > a.fechaEstimadaRegreso,
+    }
+  })
+}
+
+/** Días de atraso contra la fecha estimada (0 si no está atrasado). */
+export const diasAtraso = (fechaEstimada: string | undefined, hoy: string) =>
+  fechaEstimada && hoy > fechaEstimada ? dias(fechaEstimada, hoy) : 0
 
 // ---------- Nombres y textos ----------
 

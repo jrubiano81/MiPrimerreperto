@@ -73,6 +73,13 @@ export default function NuevaOrden() {
         x.enPoder += p.enPoder
         m.set(p.terceroId, x)
       }
+      // Los arreglos también los tiene el taller en su poder.
+      for (const a of bal.arreglos ?? []) {
+        if (a.enPoder <= 0) continue
+        const x = m.get(a.terceroId) ?? { enPoder: 0, porEnviar: 0 }
+        x.enPoder += a.enPoder
+        m.set(a.terceroId, x)
+      }
       const conf = bal.procesos.find((p) => p.proceso === 'CONFECCION')
       if (conf && conf.disponibleParaEnviar > 0) {
         const x = m.get(o.sateliteId) ?? { enPoder: 0, porEnviar: 0 }
