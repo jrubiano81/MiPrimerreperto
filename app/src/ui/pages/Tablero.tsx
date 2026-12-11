@@ -1,10 +1,13 @@
 import { useMemo } from 'react'
 import { Link } from 'react-router-dom'
-import { fecha, hoy, num, NOMBRE_PROCESO } from '../format'
+import { stockMateriales } from '../../domain/materiales'
+import type { StockMaterial } from '../../domain/types'
+import { fecha, hoy, metros, num, NOMBRE_PROCESO } from '../format'
 import { useDatos } from '../hooks'
 import { AvisoCalculo, Barra, Estado, Kpi } from '../reportes/comunes'
 import { cargaPorTercero, prendasEnPoder } from '../reportes/produccion'
-import { agruparPorOrden, calcularBalances, estadoDe, mapaTerceros, NOMBRE_TIPO } from '../reportes/util'
+import { ordenesSinInsumos, type OrdenSinInsumos } from '../reportes/materialesUi'
+import { agruparPorOrden, calcularBalances, estadoDe, intentar, mapaTerceros, NOMBRE_TIPO } from '../reportes/util'
 import s from '../reportes/reportes.module.css'
 
 /** Tablero de producción: lo que el dueño mira cada mañana. */
@@ -52,7 +55,21 @@ export default function Tablero() {
       .sort((a, b) => b.fecha.localeCompare(a.fecha) || (b.numero ?? 0) - (a.numero ?? 0))
       .slice(0, 10)
 
+    // Inventario de telas e insumos: alertas.
+    const inv = intentar(() => {
+      const stock = stockMateriales(datos.maestros, datos.rollos, datos.movimientos, datos.ordenes)
+      const insumos = stock
+        .filter((x) => x.material === 'INSUMO' && (x.saldo < 0 || x.disponible < 0 || x.bajoMinimo))
+        .sort((a, b) => a.disponible - b.disponible)
+      const telas = stock.filter((x) => x.material === 'TELA' && (x.bajoMinimo || x.saldo < 0)).sort((a, b) => a.saldo - b.saldo)
+      const sinInsumos = ordenesSinInsumos(datos.ordenes, stock, datos.movimientos, (o) => estadoDe(o, bal.porOrden.get(o.id)))
+      return { insumos, telas, sinInsumos }
+    })
+    const inventario: { insumos: StockMaterial[]; telas: StockMaterial[]; sinInsumos: OrdenSinInsumos[]; error: string | null } =
+      inv.ok ? { ...inv.v, error: null } : { insumos: [], telas: [], sinInsumos: [], error: inv.error }
+
     return {
+      inventario,
       vivas, bal, terceros, abiertos, pendCalidad, faltantes, ingresadasMes, atrasados, filasCarga, maxCarga,
       ordenPorId, ultimos, lotesAtrasados: lotesAtrasados.size,
       enSatelites: suma(['CONFECCION', 'GARRA']), enTintoreria: suma(['TINTORERIA']), enAcabados: suma(['ACABADO']),
@@ -72,6 +89,7 @@ export default function Tablero() {
             Crear la primera orden de corte
           </Link>
         </div>
+        <BloqueInventario inv={r.inventario} />
       </section>
     )
   }
@@ -94,6 +112,8 @@ export default function Tablero() {
         <Kpi valor={r.lotesAtrasados} texto="Lotes atrasados" alerta={r.lotesAtrasados > 0} />
         <Kpi valor={r.ingresadasMes} texto="Ingresadas este mes" nota="a bodega" />
       </div>
+
+      <BloqueInventario inv={r.inventario} />
 
       <div className="panel">
         <div className={s.titulo}><h2>Atrasados</h2>{r.atrasados.length > 0 && <span className="chip bad">{r.atrasados.length}</span>}</div>
@@ -178,5 +198,93 @@ export default function Tablero() {
         Las cifras se actualizan solas cuando alguien registra un movimiento.
       </p>
     </section>
+  )
+}
+
+const cant = (x: StockMaterial, v: number) => (x.material === 'TELA' ? metros(v) : `${num(v)} ${x.unidad}`)
+
+/** Alertas de inventario: insumos bajo mínimo o negativos, telas bajo mínimo y órdenes cortadas sin insumos suficientes. */
+function BloqueInventario({ inv }: {
+  inv: { insumos: StockMaterial[]; telas: StockMaterial[]; sinInsumos: OrdenSinInsumos[]; error: string | null }
+}) {
+  const alertas = inv.insumos.length + inv.telas.length + inv.sinInsumos.length
+  return (
+    <div className="panel">
+      <div className={s.titulo}>
+        <h2>Inventario</h2>
+        {alertas > 0 && <span className="chip bad">{alertas} {alertas === 1 ? 'alerta' : 'alertas'}</span>}
+        <Link className={s.link} to="/inventario" style={{ marginLeft: 'auto', minHeight: 44, display: 'inline-flex', alignItems: 'center' }}>
+          Ver inventario →
+        </Link>
+      </div>
+      {inv.error ? (
+        <p className="muted" style={{ margin: 0 }}>No se pudo calcular el inventario: {inv.error}</p>
+      ) : alertas === 0 ? (
+        <p className="muted" style={{ margin: 0 }}>Telas e insumos al día: nada bajo el mínimo y las órdenes cortadas tienen sus insumos.</p>
+      ) : (
+        <>
+          {inv.sinInsumos.length > 0 && (
+            <>
+              <h3 style={{ fontSize: 15, margin: '4px 0 6px' }}>Órdenes cortadas sin insumos suficientes</h3>
+              <ul className={s.movs}>
+                {inv.sinInsumos.map(({ orden, faltas }) => (
+                  <li key={orden.id}>
+                    <Link to={`/lotes/${orden.id}`}>
+                      <span className="chip bad">Falta</span>
+                      <span className={s.mov}>
+                        <span className="codigo">{orden.codigoSatelite}</span> · {orden.referenciaCod}
+                        <small>
+                          {faltas.map((f) => `${f.nombre}: faltan ${num(f.falta)} ${f.unidad} (necesita ${num(f.necesita)})`).join(' · ')}
+                        </small>
+                      </span>
+                    </Link>
+                  </li>
+                ))}
+              </ul>
+            </>
+          )}
+          {inv.insumos.length > 0 && (
+            <>
+              <h3 style={{ fontSize: 15, margin: '12px 0 6px' }}>Insumos</h3>
+              <div className="scroll">
+                <table>
+                  <thead><tr><th>Insumo</th><th className="n">Saldo</th><th className="n">Disponible</th><th className="n">Mínimo</th></tr></thead>
+                  <tbody>
+                    {inv.insumos.map((x) => (
+                      <tr key={x.materialId}>
+                        <td>{x.nombre}{x.saldo < 0 && <> <span className="chip bad">negativo</span></>}</td>
+                        <td className="n">{cant(x, x.saldo)}</td>
+                        <td className="n" style={{ color: x.disponible < 0 ? 'var(--bad)' : undefined }}>{cant(x, x.disponible)}</td>
+                        <td className="n">{x.stockMinimo === undefined ? '—' : cant(x, x.stockMinimo)}</td>
+                      </tr>
+                    ))}
+                  </tbody>
+                </table>
+              </div>
+            </>
+          )}
+          {inv.telas.length > 0 && (
+            <>
+              <h3 style={{ fontSize: 15, margin: '12px 0 6px' }}>Telas</h3>
+              <div className="scroll">
+                <table>
+                  <thead><tr><th>Tela</th><th className="n">Saldo</th><th className="n">Rollos</th><th className="n">Mínimo</th></tr></thead>
+                  <tbody>
+                    {inv.telas.map((x) => (
+                      <tr key={x.materialId}>
+                        <td>{x.nombre}</td>
+                        <td className="n" style={{ color: x.saldo < 0 ? 'var(--bad)' : undefined }}>{cant(x, x.saldo)}</td>
+                        <td className="n">{num(x.rollosConSaldo ?? 0)}</td>
+                        <td className="n">{x.stockMinimo === undefined ? '—' : cant(x, x.stockMinimo)}</td>
+                      </tr>
+                    ))}
+                  </tbody>
+                </table>
+              </div>
+            </>
+          )}
+        </>
+      )}
+    </div>
   )
 }

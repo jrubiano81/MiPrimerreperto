@@ -5,6 +5,7 @@ import { Estado } from '../reportes/comunes'
 import TabCortes from '../reportes/TabCortes'
 import TabCostos from '../reportes/TabCostos'
 import TabCumplimiento from '../reportes/TabCumplimiento'
+import TabEficiencia from '../reportes/TabEficiencia'
 import TabTintoreria from '../reportes/TabTintoreria'
 import s from '../reportes/reportes.module.css'
 
@@ -13,6 +14,7 @@ const TABS = [
   ['tintoreria', 'Tintorería'],
   ['ordenes', 'Abiertas vs. cerradas'],
   ['costos', 'Costo por lote'],
+  ['eficiencia', 'Eficiencia de corte'],
 ] as const
 type Tab = (typeof TABS)[number][0]
 
@@ -40,6 +42,7 @@ export default function Reportes() {
       {tab === 'tintoreria' && <TabTintoreria datos={datos} />}
       {tab === 'ordenes' && <TabCumplimiento datos={datos} hoyStr={hoyStr} />}
       {tab === 'costos' && <TabCostos datos={datos} hoyStr={hoyStr} />}
+      {tab === 'eficiencia' && <TabEficiencia datos={datos} hoyStr={hoyStr} />}
     </section>
   )
 }

@@ -1,7 +1,7 @@
 import { balanceLote } from '../../domain/balance'
 import { formatearCodigoSatelite, siguienteConsecutivoSatelite } from '../../domain/consecutivo'
 import type {
-  BalanceLote, CurvaPorBase, EstadoLote, Fecha, IngresoBodega, InspeccionCalidad, Maestros, OrdenCorte, Proceso,
+  BalanceLote, Curva, EstadoLote, Fecha, IngresoBodega, InspeccionCalidad, Maestros, OrdenCorte, Proceso,
   Remision, Tercero,
 } from '../../domain/types'
 import type { Datos } from '../hooks'
@@ -15,10 +15,10 @@ export function intentar<T>(f: () => T): { ok: true; v: T } | { ok: false; error
   }
 }
 
-/** Total de prendas de una curva (local, para no depender de nada más). */
-export function sumaCurva(c: CurvaPorBase): number {
+/** Total de prendas de una curva por talla (local, para no depender de nada más). */
+export function sumaCurva(c: Curva | undefined): number {
   let s = 0
-  for (const porTalla of Object.values(c)) for (const n of Object.values(porTalla ?? {})) s += n || 0
+  for (const n of Object.values(c ?? {})) s += Number(n) || 0
   return s
 }
 
