@@ -1,7 +1,9 @@
 import type {
-  CodigoBarras, ConsumoRollo, IngresoBodega, InspeccionCalidad, Insumo, Maestros, MovimientoMaterial,
-  NuevaInspeccion, NuevaOrdenCorte, NuevaRemision, NuevoIngreso, NuevoMovimientoMaterial, NuevoRollo,
-  OrdenCorte, Referencia, Remision, RolloTela, Sku, Tela, Tercero, Tono,
+  AbonoCartera, Caja, CierreCaja, Cliente, CodigoBarras, ConsumoRollo, ConteoFisico, EstadoSync, IngresoBodega,
+  InspeccionCalidad, Insumo, LineaSku, Maestros, MovimientoCaja, MovimientoMaterial, MovimientoProducto,
+  NuevaInspeccion, NuevaOrdenCorte, NuevaRemision, NuevaVenta, NuevoAbono, NuevoCierreCaja, NuevoConteo, NuevoIngreso,
+  NuevoMovimientoCaja, NuevoMovimientoMaterial, NuevoRollo, NuevoTraslado, OrdenCorte, Referencia, Remision, RolloTela,
+  Sku, Tela, Tercero, Tono, Traslado, Venta,
 } from '../domain/types'
 
 /**
@@ -77,6 +79,52 @@ export interface Repo {
    * (mayor asignado + 1, empezando en PRIMER_CODIGO_BARRAS) de forma ATÓMICA. Nunca cambia uno existente.
    */
   asignarCodigosBarras(skus: Sku[]): Promise<CodigoBarras[]>
+
+  // Punto de venta (v4)
+  /*
+   * Documentos de la caja: llegan con `id` UUID (y `codigo`) hechos en el celular. Guardar dos veces el mismo id
+   * NO duplica: devuelve el que ya estaba (así la cola sin internet puede reintentar sin miedo).
+   * Al guardar, el Repo llena `sincronizadoEn`. Valida con domain y lanza RepoError.
+   * En la nube, si no hay señal, estos métodos (y solo estos) quedan en cola y devuelven el documento sin
+   * `sincronizadoEn`; ver estadoSync().
+   */
+  guardarCaja(c: Caja): Promise<Caja>
+  listarClientes(): Promise<Cliente[]>
+  /** Crea o actualiza (por id). Solo un administrador pone o cambia `credito` (en la nube lo revisa la seguridad). */
+  guardarCliente(c: Cliente): Promise<Cliente>
+  /** Valida con domain/ventas.ts (pagos = total, crédito dentro del cupo…). El stock negativo NO bloquea: avisa la UI. */
+  registrarVenta(v: NuevaVenta): Promise<Venta>
+  /** Solo administrador. La mercancía vuelve al sitio y los pagos salen del cuadre de esa caja. */
+  anularVenta(id: string, motivo: string, por: string): Promise<Venta>
+  listarVentas(filtro?: { desde?: string; hasta?: string; bodega?: string; cajaPrefijo?: string; clienteId?: string }): Promise<Venta[]>
+  registrarAbono(a: NuevoAbono): Promise<AbonoCartera>
+  listarAbonos(filtro?: { clienteId?: string }): Promise<AbonoCartera[]>
+  registrarMovimientoCaja(m: NuevoMovimientoCaja): Promise<MovimientoCaja>
+  listarMovimientosCaja(filtro?: { cajaPrefijo?: string; desde?: string; hasta?: string }): Promise<MovimientoCaja[]>
+  /** Una caja se cierra una vez por día (un segundo cierre del mismo día y caja se rechaza). */
+  registrarCierreCaja(c: NuevoCierreCaja): Promise<CierreCaja>
+  listarCierresCaja(filtro?: { cajaPrefijo?: string; desde?: string; hasta?: string }): Promise<CierreCaja[]>
+  /** Crea el traslado EN_CAMINO y, en la misma operación, un TRASLADO_SALIDA (−) por línea en el origen. */
+  crearTraslado(t: NuevoTraslado): Promise<Traslado>
+  /**
+   * Marca RECIBIDO con lo que llegó y crea un TRASLADO_ENTRADA (+) por línea en el destino. Lo que no llegó queda
+   * como diferencia del traslado (se ve en el traslado; no vuelve solo al origen). Recibir dos veces se rechaza.
+   */
+  recibirTraslado(id: string, recibido: LineaSku[], por: string): Promise<Traslado>
+  listarTraslados(filtro?: { bodega?: string; estado?: Traslado['estado'] }): Promise<Traslado[]>
+  /**
+   * Guarda el conteo y crea un movimiento por cada línea con diferencia (contado − sistema ≠ 0):
+   * INVENTARIO_INICIAL si `inicial`, si no AJUSTE.
+   */
+  registrarConteo(c: NuevoConteo): Promise<ConteoFisico>
+  listarConteos(filtro?: { bodega?: string }): Promise<ConteoFisico[]>
+  listarMovimientosProducto(filtro?: { bodega?: string; sku?: Sku }): Promise<MovimientoProducto[]>
+  /** Mayor consecutivo guardado de una caja (para que un celular que perdió su contador no repita códigos). */
+  ultimosConsecutivos(cajaPrefijo: string): Promise<{ ventas: number; traslados: number }>
+  /** Cola sin internet. LocalRepo: siempre { enLinea: true, pendientes: 0 }. */
+  estadoSync(): EstadoSync
+  /** Intenta mandar ya lo que esté en cola (no falla si sigue sin señal). */
+  sincronizar(): Promise<EstadoSync>
 
   /** Avisa cuando cambian datos (otro usuario u otra pestaña). Devuelve función para desuscribirse. */
   suscribir(cb: () => void): () => void

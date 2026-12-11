@@ -40,7 +40,7 @@ ETIQUETAS para la TSC          → impresión directa (driver) o archivo TSPL (.
 | 2. Nube y usuarios | Base de datos Supabase, consecutivo atómico en SQL, roles (admin, corte, bodega, vendedor), despliegue web, copia de seguridad | Base de datos lista y probada; falta pantalla de ingreso con usuario y crear la cuenta en Supabase |
 | 1b. Referencias e inventario de materiales | Se quitan las bases. Ficha técnica por referencia; inventario de telas por rollo (ancho promedio) e insumos con kardex; insumos de cada orden calculados solos y descontados al entregar; eficiencia de corte; producto terminado por SKU y bodega; códigos de barras automáticos y etiquetas para la TSC | Listo para piloto (modo local); nube lista y probada en Postgres local |
 | 1c. Arreglos en calidad | Calidad con primera / segunda / arreglo / baja; remisión de arreglo automática al responsable; recibo de arreglo y re-inspección; cobro de bajas y faltantes a precio por mayor en la liquidación | Listo para piloto (modo local); nube probada en Postgres local |
-| 3. Ventas | POS móvil en el Madrugón con lector por cámara, comprobante por WhatsApp, traslados entre bodegas, precios por cantidad | Siguiente |
+| 3. Punto de venta | Caja sin internet por celular (prefijo por caja), lector por cámara, precio por mayor desde 5 prendas o una curva, precio de segunda, pagos efectivo/Nequi/Daviplata/llave/crédito, recibo por WhatsApp, clientes y cartera con abonos, cambios y devoluciones, base/gastos/cierre de caja, traslados bodega ↔ puestos, conteo físico e inventario inicial, reporte de ventas | En construcción |
 | 4. Costos y margen | Costo real por lote vs estándar, margen por referencia, compras sugeridas | Después |
 
 ## Equipo de agentes (Fase 1 y 2)
@@ -53,7 +53,8 @@ ETIQUETAS para la TSC          → impresión directa (driver) o archivo TSPL (.
 | cortes | Capa local + semillas con datos reales, maestros, lista y nueva orden de corte, impresión de orden y rótulo |
 | flujo | Detalle del lote con línea de tiempo, formularios de envío/recibo/tintorería/calidad/ingreso |
 | reportes | Tablero de producción, tablero de satélites, reportes y pagos a terceros, eficiencia de corte |
-| inventario | Inventario de telas por rollo, insumos, producto terminado, kardex, etiquetas con código de barras para la TSC |
+| inventario | Inventario de telas por rollo, insumos, producto terminado, kardex, etiquetas con código de barras para la TSC, traslados y conteo físico |
+| pos | Caja (vender), ventas, clientes y cartera, cuadre y cierre de caja |
 
 ## Decisiones tomadas (se pueden cambiar)
 - **Sin bases** (dic 2026): la curva es solo por talla; el color de partida lo da la tela; en tintorería se puede
@@ -67,7 +68,7 @@ ETIQUETAS para la TSC          → impresión directa (driver) o archivo TSPL (.
   segunda tiene su propio SKU (`-2DA`) y su propio código.
 - Calidad: cada prenda sale como primera, segunda, arreglo o dañada. El arreglo va al tercero que la dañó con remisión
   automática, no se paga, y al volver se revisa otra vez. Dañadas, faltantes y lo que no devuelven de arreglo se cobran
-  al responsable a precio por mayor (los faltantes normales también: POR CONFIRMAR con Julián).
+  al responsable a precio por mayor. Los faltantes normales también (confirmado por Julián, dic 2026).
 - Por defecto, arreglos por costura/garra/botón/cremallera/talla van al satélite; por tono/mancha, a la tintorería.
 - Etiqueta por defecto 50×25 mm, 1 columna, 203 dpi (todo configurable en la pantalla de etiquetas).
 - Después de WA999 sigue WA1000; un código nunca se repite, ni anulado.
@@ -82,7 +83,29 @@ ETIQUETAS para la TSC          → impresión directa (driver) o archivo TSPL (.
 - Pagos: efectivo, Nequi, Daviplata y llave (Bre-B). Crédito solo a unos pocos mayoristas (cartera por cliente).
 - Precio por mayor: desde una curva completa de una referencia o desde 5 prendas.
 - Arreglos: el satélite y la tintorería tienen que arreglar; si no, se les cobra a precio por mayor. Las dañadas se le
-  cobran al responsable.
+  cobran al responsable. Los faltantes se descuentan igual que las dañadas.
+- Segundas: SÍ se venden, a un precio menor (falta el precio por referencia → campo "Precio de segunda").
+- Bodega también puede registrar el recibo de arreglos.
+
+### Cómo quedó diseñado (v4)
+- **Caja = celular.** Cada celular que vende se registra una vez como caja con prefijo (M1, M2, BD). Las ventas se
+  numeran M1-0001, M1-0002… en el mismo celular, aunque no haya señal; al volver la señal suben solas. Si se reenvía
+  la misma venta no se duplica (va con un id único hecho en el celular).
+- **La app abre sin internet** (se queda guardada en el celular) y la caja trabaja con el último catálogo, precios y
+  stock que bajó. Vender algo que el sistema no ve en stock avisa pero no bloquea.
+- **Precio**: por defecto detal; pasa solo a mayor cuando la venta llega a 5 prendas o trae una curva completa de una
+  referencia (una de cada talla). El vendedor puede marcar mayor a mano (queda anotado) y rebajar un precio (queda la
+  rebaja en el cuadre).
+- **Cambios y devoluciones** en la misma pantalla de vender: lo que devuelve va en negativo; si viene buena vuelve al
+  stock, si viene con defecto no, y se anota el lote (WA001) para saber qué satélite la hizo.
+- **Crédito**: solo clientes que un administrador autoriza, con cupo y plazo. Los abonos pagan primero la deuda más
+  vieja. La pantalla de clientes muestra quién debe, cuánto está vencido y cuántos días.
+- **Cuadre**: base, gastos y retiros en efectivo; al cerrar, el sistema dice cuánto efectivo debe haber, por medio de
+  pago lo que entró, y la diferencia contra lo contado.
+- **Traslados**: bodega escanea lo que manda; sale del stock de bodega al enviar y entra al puesto cuando el puesto lo
+  recibe escaneando. Lo que no llega queda como diferencia.
+- **Conteo físico**: se escanea todo lo de un sitio y el sistema deja ajustes por las diferencias. El primer conteo
+  de cada sitio carga el inventario que ya existía antes del sistema.
 
 ## Preguntas abiertas (para Julián)
 1. **Impresora TSC**: modelo exacto (TE200, TE210, TTP-244…), tamaño de la etiqueta en mm, cuántas por fila, si
@@ -95,8 +118,13 @@ ETIQUETAS para la TSC          → impresión directa (driver) o archivo TSPL (.
 7. Al llegar a WA999, ¿sigue WA1000 o se reinicia? (el sistema hoy sigue WA1000 para no repetir códigos)
 8. Calidad e ingreso a bodega, ¿siguen en sede?
 9. ¿La garra la pone el satélite después de tintorería en todos los lotes o solo en algunos?
-10. ¿Se le descuenta al satélite el faltante y la segunda? ¿A qué valor?
+10. ~~¿Se le descuenta al satélite el faltante?~~ Sí, a precio por mayor, igual que las dañadas (dic 2026).
 11. Nombres correctos: ¿Abuanza o Aubanza? ¿Wilmar o Wilmer Gámez?
+12. **Precio de la segunda** por referencia (¿un valor fijo por referencia, o un % menos que el precio por mayor?).
+13. **Celulares de los puestos**: ¿Android o iPhone? (la lectura con cámara funciona directo en Android/Chrome; en
+    iPhone toca escribir o usar un lector Bluetooth).
+14. ¿Los vendedores pueden rebajar el precio? ¿Hasta cuánto sin permiso del administrador?
+15. ¿Cuántos celulares venden en cada puesto (uno o dos)?
 
 ## Ideas nuevas para complementar (dic 2026)
 1. **Rótulo con código de barras en cada rollo**: al cortar se escanea el rollo y la tela se descuenta sola.

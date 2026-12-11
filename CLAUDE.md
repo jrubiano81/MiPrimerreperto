@@ -22,6 +22,12 @@ confección (satélites), tintorería y acabados. Todo el texto de la app en esp
 9. En **calidad** cada prenda sale como **primera**, **segunda**, **arreglo** o **baja** (dañada). El arreglo vuelve al
    tercero que la dañó con una remisión de arreglo (no se le paga otra vez) y al volver pasa otra vez por calidad.
    La baja y lo que no devuelven se le **cobra al responsable a precio por mayor**. Solo primera y segunda reciben SKU.
+10. **Punto de venta** (v4): la caja vende **sin internet** y sincroniza después. Cada celular es una **caja** con
+    prefijo (M1, M2, BD); sus documentos llevan id UUID del celular y código prefijo + consecutivo (M1-0001), y
+    guardar dos veces el mismo id no duplica. Pagos: efectivo, Nequi, Daviplata, llave y **crédito solo a clientes
+    autorizados y dentro del cupo**. **Precio por mayor** desde 5 prendas o una curva completa de una referencia; la
+    segunda tiene su propio precio. El stock de producto = ingresos + conteos/traslados − ventas + devoluciones que
+    reingresan. Vender sin stock avisa, no bloquea.
 
 ## Arquitectura
 - `app/src/domain/` — reglas y cálculos PUROS (sin React, sin red). Todo probado con Vitest (`*.test.ts`).
@@ -35,13 +41,14 @@ confección (satélites), tintorería y acabados. Todo el texto de la app en esp
 ## Dueños de archivos (trabajo en paralelo: no edites archivos de otro dueño)
 | Dueño | Archivos |
 |---|---|
-| director | `ui/components/CurvaGrid.tsx`, `data/codigosCatalogo.ts`, `App.tsx`, `main.tsx`, `index.css`, `domain/types.ts`, `data/repo.ts`, `data/index.ts`, `ui/hooks.ts`, `ui/format.ts`, `PLAN.md`, `CLAUDE.md` |
+| director | `ui/components/{CurvaGrid,EstadoSync}.tsx`, `data/codigosCatalogo.ts`, `App.tsx`, `main.tsx`, `index.css`, `domain/types.ts`, `data/repo.ts`, `data/index.ts`, `ui/hooks.ts`, `ui/format.ts`, `PLAN.md`, `CLAUDE.md` |
 | dominio | `domain/*.ts` (menos `types.ts`) y sus pruebas |
-| nube | `supabase/**`, `data/supabaseRepo.ts`, `docs/despliegue.md` |
+| nube | `supabase/**`, `data/supabaseRepo.ts`, `data/offline.ts`, `public/sw.js`, `docs/despliegue.md` |
 | cortes | `data/localRepo.ts`, `data/seed.ts`, `ui/pages/{Cortes,NuevaOrden,ImprimirOrden,Maestros,Referencias}.tsx`, `ui/cortes/**` |
 | flujo | `ui/pages/{Lote,Registrar}.tsx`, `ui/flujo/**` |
 | reportes | `ui/pages/{Tablero,Satelites,Reportes,Pagos}.tsx`, `ui/reportes/**` |
-| inventario | `ui/pages/{Inventario,Etiquetas}.tsx`, `ui/inventario/**` |
+| inventario | `ui/pages/{Inventario,Etiquetas,Traslados,Conteo}.tsx`, `ui/inventario/**` |
+| pos | `ui/pages/{Vender,Ventas,Clientes,Caja}.tsx`, `ui/pos/**` |
 
 Si necesitas un cambio en un archivo ajeno (por ejemplo un campo nuevo en `types.ts`), NO lo hagas: déjalo escrito
 en tu informe final como "Pedido al director".

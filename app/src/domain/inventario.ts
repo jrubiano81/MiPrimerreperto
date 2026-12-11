@@ -1,4 +1,7 @@
-import type { CodigoBarras, IngresoBodega, Maestros, OrdenCorte, Sku, StockProducto } from './types'
+import type {
+  CodigoBarras, ConteoFisico, ErrorValidacion, IngresoBodega, LineaSku, Maestros, MovimientoProducto, NuevoConteo,
+  NuevoTraslado, OrdenCorte, Sku, StockProducto, Traslado,
+} from './types'
 import { BODEGAS, PRIMER_CODIGO_BARRAS } from './types'
 import { num } from './motor'
 
@@ -105,4 +108,41 @@ export function stockProducto(
         idxBodega(a.bodega) - idxBodega(b.bodega) ||
         a.bodega.localeCompare(b.bodega),
     )
+}
+
+// ---------- v4: ventas, traslados y conteos en el stock ----------
+// TODO (dominio): implementar. `stockProducto` debe aceptar además (opcionales, al final) ventas y movimientos de
+// producto: stockProducto(ingresos, ordenes, maestros, codigos, ventas?, movimientos?). Ventas vigentes restan lo
+// que lleva y suman lo devuelto con `reingresa`; los movimientos suman con su signo. Las filas de ventas/movimientos
+// salen del SKU de la línea (referenciaCod/talla/tono/calidad vienen en la línea).
+
+/** Prendas en camino: por traslado EN_CAMINO, sus líneas (para mostrar 'En camino a Puesto 1'). */
+export function enTransito(traslados: Traslado[]): { trasladoId: string; codigo: string; origen: string; destino: string; prendas: number }[] {
+  void traslados; throw new Error('pendiente (dominio)')
+}
+
+/** Traslado: caja activa, origen ≠ destino, ambos en BODEGAS, líneas con SKU válido y cantidad entera > 0, sin repetir SKU. Stock insuficiente en origen = aviso con campo 'aviso:<sku>' (no bloquea). */
+export function validarTraslado(t: NuevoTraslado, maestros: Maestros, stock: StockProducto[]): ErrorValidacion[] {
+  void t; void maestros; void stock; throw new Error('pendiente (dominio)')
+}
+
+/** Recepción: traslado EN_CAMINO, cantidades enteras ≥ 0, cada SKU recibido estaba en el traslado y no llega más de lo enviado. */
+export function validarRecepcion(t: Traslado, recibido: LineaSku[]): ErrorValidacion[] {
+  void t; void recibido; throw new Error('pendiente (dominio)')
+}
+
+/** Diferencias de un traslado recibido: por SKU enviado − recibido (> 0). */
+export function diferenciasTraslado(t: Traslado): LineaSku[] { void t; throw new Error('pendiente (dominio)') }
+
+/**
+ * Arma las líneas del conteo: por cada SKU contado y (si `referencias` vacío: TODO lo que el sistema tiene en ese sitio;
+ * si no: lo del sistema de esas referencias) una línea con sistema y contado (lo no contado = 0).
+ */
+export function lineasConteo(bodega: string, contado: LineaSku[], stock: StockProducto[], referencias?: string[]): ConteoFisico['lineas'] {
+  void bodega; void contado; void stock; void referencias; throw new Error('pendiente (dominio)')
+}
+
+/** Movimientos que deja un conteo (uno por línea con diferencia). Sin id/creadoEn: los pone el Repo. */
+export function movimientosDeConteo(c: NuevoConteo): Omit<MovimientoProducto, 'id' | 'creadoEn'>[] {
+  void c; throw new Error('pendiente (dominio)')
 }
