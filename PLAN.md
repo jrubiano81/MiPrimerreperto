@@ -38,7 +38,7 @@ ETIQUETAS para la TSC          → impresión directa (driver) o archivo TSPL (.
 |---|---|---|
 | 1. Producción (piloto local) | Maestros (satélites con prefijo, tintorerías, acabados, referencias, tonos, telas); orden de corte con consecutivo por satélite; envíos y recibos por etapa con validaciones; calidad; ingreso a bodega; tablero por satélite; reportes (cortes por satélite, tintorería primarios/secundarios); liquidación a terceros; impresión de orden y rótulo de lote | Listo para piloto (modo local) |
 | 2. Nube y usuarios | Base de datos Supabase, consecutivo atómico en SQL, roles (admin, corte, bodega, vendedor), despliegue web, copia de seguridad | Base de datos lista y probada; falta pantalla de ingreso con usuario y crear la cuenta en Supabase |
-| 1b. Referencias e inventario de materiales | Se quitan las bases. Ficha técnica por referencia; inventario de telas por rollo (ancho promedio) e insumos con kardex; insumos de cada orden calculados solos y descontados al entregar; eficiencia de corte; producto terminado por SKU y bodega; códigos de barras automáticos y etiquetas para la TSC | En construcción (dic 2026) |
+| 1b. Referencias e inventario de materiales | Se quitan las bases. Ficha técnica por referencia; inventario de telas por rollo (ancho promedio) e insumos con kardex; insumos de cada orden calculados solos y descontados al entregar; eficiencia de corte; producto terminado por SKU y bodega; códigos de barras automáticos y etiquetas para la TSC | Listo para piloto (modo local); nube lista y probada en Postgres local |
 | 3. Ventas | POS móvil en el Madrugón con lector por cámara, comprobante por WhatsApp, traslados entre bodegas, precios por cantidad | Siguiente |
 | 4. Costos y margen | Costo real por lote vs estándar, margen por referencia, compras sugeridas | Después |
 
@@ -60,7 +60,8 @@ ETIQUETAS para la TSC          → impresión directa (driver) o archivo TSPL (.
 - Los insumos salen de la ficha técnica de la referencia. Una línea puede aplicar solo a ciertas tallas (12 cm en
   06/08/10, 15 cm en 12–20) y solo a ciertas telas (cremallera negra con telas negras).
 - La falta de stock de tela o insumos AVISA pero no bloquea la producción (al arrancar el inventario no estará completo).
-- Si un rollo queda negativo, no se bloquea: se marca porque el proveedor despachó menos metros de los facturados.
+- Si un rollo queda negativo, no se bloquea: se marca en rojo para revisar el consumo anotado. Si un rollo se acaba
+  en la mesa y el sistema todavía le ve metros, el botón "Se acabó" deja esa diferencia como faltante del proveedor.
 - Códigos de barras: se respetan los 1056 del catálogo de Kondory; los SKUs nuevos siguen desde 77000001057. La
   segunda tiene su propio SKU (`-2DA`) y su propio código.
 - Etiqueta por defecto 50×25 mm, 1 columna, 203 dpi (todo configurable en la pantalla de etiquetas).

@@ -121,7 +121,7 @@ export function itemsDeIngresos(ingresos: IngresoBodega[], ordenes: OrdenCorte[]
       items.push(itemPrenda(sku(ref.categoria, ref.cod, l.talla, l.tono, l.calidad), l.cantidad, orden.codigoSatelite))
     }
   }
-  return juntar(items)
+  return juntar(items).sort((a, b) => (a.tipo === 'PRENDA' && b.tipo === 'PRENDA' ? a.sku.localeCompare(b.sku) : 0))
 }
 
 /** Lo que se dibuja en una etiqueta (igual para prenda y rollo). */
@@ -194,14 +194,13 @@ export function armar(
 
 // ---------------------------------------------------------------- Código de barras
 
-/**
- * Ancho de módulo para que cada barra caiga en puntos enteros de la impresora (si no, el lector falla).
- * Busca el mayor nº de puntos por módulo que quepa con 10 módulos de zona blanca a cada lado; si no cabe, sin zona.
- */
+/** Ancho de módulo (mm) para que cada barra caiga en puntos enteros de la impresora (si no, el lector falla). */
 export function moduloMm(modulos: number, anchoMaxMm: number, dpi: number): number {
   const puntos = Math.floor((anchoMaxMm / 25.4) * dpi)
-  let porModulo = Math.floor(puntos / (modulos + 20))
-  if (porModulo < 1) porModulo = Math.max(1, Math.floor(puntos / modulos))
-  porModulo = Math.min(porModulo, 4)
+  // Con zona blanca completa si da para módulos de 2+ puntos; si no, el margen de la etiqueta hace de zona blanca
+  // y se prefieren módulos de 2 puntos (1 punto = 0,125 mm es muy fino para muchos lectores).
+  const conZona = Math.floor(puntos / (modulos + 20))
+  const sinZona = Math.floor(puntos / modulos)
+  const porModulo = Math.min(4, conZona >= 2 ? conZona : Math.max(1, Math.min(2, sinZona)))
   return (porModulo * 25.4) / dpi
 }

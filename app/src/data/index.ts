@@ -1,19 +1,21 @@
 import type { Repo } from './repo'
 
-/** Elige la capa de datos: Supabase si hay VITE_SUPABASE_URL, si no, local. */
-let instancia: Repo | null = null
-export async function getRepo(): Promise<Repo> {
-  if (instancia) return instancia
-  let repo: Repo
-  if (import.meta.env.VITE_SUPABASE_URL) {
-    const { SupabaseRepo } = await import('./supabaseRepo')
-    repo = new SupabaseRepo(import.meta.env.VITE_SUPABASE_URL, import.meta.env.VITE_SUPABASE_ANON_KEY ?? '')
-  } else {
+/**
+ * Elige la capa de datos: Supabase si hay VITE_SUPABASE_URL, si no, local.
+ * Se guarda la PROMESA (no la instancia) para que dos llamadas seguidas antes de que termine el import
+ * reciban el mismo repo; si no, la suscripción quedaba en una instancia y las escrituras en otra.
+ */
+let instancia: Promise<Repo> | null = null
+export function getRepo(): Promise<Repo> {
+  instancia ??= (async (): Promise<Repo> => {
+    if (import.meta.env.VITE_SUPABASE_URL) {
+      const { SupabaseRepo } = await import('./supabaseRepo')
+      return new SupabaseRepo(import.meta.env.VITE_SUPABASE_URL, import.meta.env.VITE_SUPABASE_ANON_KEY ?? '')
+    }
     const { LocalRepo } = await import('./localRepo')
-    repo = new LocalRepo()
-  }
-  instancia = repo
-  return repo
+    return new LocalRepo()
+  })()
+  return instancia
 }
 export type { Repo } from './repo'
 export { RepoError } from './repo'

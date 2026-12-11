@@ -34,14 +34,18 @@ Se usan dos servicios gratuitos:
 
 ## Paso 2. Crear las tablas y cargar los datos (SQL Editor)
 
-En el repositorio hay 4 archivos que se pegan **en este orden**, uno por uno:
+En el repositorio hay 5 archivos que se pegan **en este orden**, uno por uno:
 
 | Orden | Archivo | Qué hace |
 |---|---|---|
 | 1 | `supabase/migrations/0001_esquema.sql` | Crea las tablas (terceros, referencias, órdenes de corte…) |
 | 2 | `supabase/migrations/0002_funciones.sql` | El consecutivo automático por satélite (WA001, WIG001…) |
 | 3 | `supabase/migrations/0003_seguridad.sql` | Quién puede ver y hacer qué (roles) |
-| 4 | `supabase/seed.sql` | Los datos reales: satélites, tintorería, referencias, tonos y telas |
+| 4 | `supabase/migrations/0004_inventario.sql` | Quita las bases (Índigo/Negro/APT) y agrega insumos, ficha técnica, rollos de tela, kardex y códigos de barras |
+| 5 | `supabase/seed.sql` | Los datos reales: satélites, tintorería, referencias con ficha técnica, tonos, telas, insumos y los 1056 códigos de barras del catálogo |
+
+> **¿Ya tenía la base funcionando con los archivos 1 a 3?** No borre nada: corra solo el **4** y después el **5**.
+> Vea más abajo "Actualizar a la versión 2 (sin bases, con inventario)".
 
 Para cada archivo:
 
@@ -55,10 +59,57 @@ Para cada archivo:
 
 **Revise que quedó bien:** en el menú de la izquierda entre a **Table Editor**. Deben aparecer las tablas
 `terceros` (6 filas: WA, WIG, WIM, JSQ, Tintorería California y Acabados por definir), `referencias` (15),
-`tonos` (12) y `telas` (8).
+`tonos` (12), `telas` (8), `insumos` (11) y `codigos_barras` (1056). Las tablas `rollos_tela` y
+`movimientos_material` empiezan vacías (se llenan cuando bodega registre la tela que llega).
 
 > Si un archivo sale con error "already exists", es porque ya se había corrido antes: no pasa nada, siga con el
-> siguiente. Cada archivo se corre **una sola vez**.
+> siguiente. Los archivos 1 a 3 se corren **una sola vez**; el 4 y el 5 se pueden repetir sin daño.
+>
+> El archivo `seed.sql` es largo (unas 1.150 líneas, por los códigos de barras). Cópielo completo con
+> **Copy raw file**; el SQL Editor lo corre sin problema.
+
+---
+
+## Actualizar a la versión 2 (sin bases, con inventario)
+
+Si la base ya estaba creada con los archivos 1 a 3 (y quizá con datos reales), haga esto **una vez**:
+
+1. **Antes**, saque una copia (ver "Copias de seguridad" al final): exporte `ordenes_corte` y `remisiones`.
+2. Corra `supabase/migrations/0004_inventario.sql` en el SQL Editor (**Run**). Si Supabase avisa de
+   "operaciones destructivas", confirme con **Run this query** (borra las columnas de bases, ya convertidas).
+3. Corra `supabase/seed.sql` (**Run**): agrega los insumos, completa la ficha técnica de las referencias que no
+   la tengan y carga los 1056 códigos de barras del catálogo. Lo que ya existía no se toca.
+4. En Vercel haga **Redeploy** de la app (la versión nueva de las pantallas debe salir junto con la base nueva).
+
+**Qué cambia con 0004:**
+
+| Antes | Ahora |
+|---|---|
+| La curva de la orden iba por base y talla (`Índigo: 06 → 10`) | Solo por talla (`06 → 10`). Las órdenes viejas se **suman** por talla. |
+| Tela usada por base (`Índigo 30,5 m`) | Un solo número (30,5). Las viejas quedan con la suma. |
+| Las líneas de envíos y recibos llevaban base | Sin base. Si una orden vieja tenía la misma talla en dos bases, quedan en una sola línea sumada. |
+| Los tonos decían de qué base salen | Cualquier tono **activo** sale de cualquier tela. |
+| Las telas tenían base | Tienen **color** (sale de la base vieja: Índigo → Azul, Negro → Negra, APT → Cruda), composición y stock mínimo. |
+| — | **Insumos** (cremalleras, botones, etiquetas, garras, cartón…) y **ficha técnica** de cada referencia (qué insumos lleva, en qué tallas y con qué telas). Cada orden guarda los insumos que necesita. |
+| — | **Rollos de tela** con código propio **R0001, R0002…** (nunca se repite) y ancho medido. Al registrarlos entran al inventario. |
+| — | **Kardex** de telas e insumos con número consecutivo: entradas, tela gastada en cada corte (por rollo), insumos entregados al satélite con la remisión, devoluciones y ajustes. Un rollo puede quedar en negativo (avisa, no bloquea). |
+| — | **Códigos de barras** por SKU (`PT-SK-10-NG`; la segunda `PT-SK-10-NG-2DA`). Los 1056 del catálogo de Kondory se respetan; al ingresar a bodega un SKU nuevo recibe el siguiente (77000001057…) en la misma operación. Un código **nunca cambia ni se borra**. |
+
+**Quién puede qué en el inventario:**
+
+| Rol | Inventario |
+|---|---|
+| `admin` | Todo, y es el **único que ve costos**: precio de las telas, costo de insumos, rollos, movimientos y tonos. Crea y edita insumos, telas, tonos y fichas. |
+| `produccion` | Registra rollos, la tela gastada en cada orden, entradas/devoluciones/ajustes, y entrega insumos con la remisión. No ve costos. |
+| `bodega` | Registra rollos, entradas/devoluciones/ajustes de insumos e ingresos a bodega (que asignan los códigos de barras); puede pedir códigos para etiquetas. No ve costos. |
+| `vendedor` | Ve los insumos (sin costo) y los códigos de barras. No ve rollos ni el kardex. |
+
+> Bodega y producción **sí pueden escribir** el costo por metro al registrar un rollo (lo dice la factura), pero
+> después solo el admin lo ve.
+
+> Para quien programa: la semilla `seed.sql` se **genera** desde la semilla local de la app y el catálogo de
+> códigos: `node --experimental-strip-types --no-warnings supabase/generar_seed.mjs` (Node 22 o más). No la edite
+> a mano.
 
 ---
 
@@ -165,9 +216,14 @@ VITE_SUPABASE_ANON_KEY=pegue-aqui-la-llave-anon-o-publishable
 Y luego, desde la carpeta `app`: `npm install` y `npm run dev`. Si no existe `VITE_SUPABASE_URL`, la app trabaja
 sin nube (guarda los datos solo en ese navegador).
 
-Pruebas del SQL en un Postgres local (sin Supabase): `bash supabase/pruebas/correr.sh` (como el usuario
-`postgres`). Crea la base `df_prueba`, corre las migraciones y la semilla y comprueba consecutivos, reasignación,
-prefijos, roles y que dos personas creando a la vez no saquen el mismo código.
+Pruebas del SQL en un Postgres local (sin Supabase): `bash supabase/pruebas/correr.sh` (como un usuario que
+pueda crear bases, p. ej. `postgres`). Hace dos cosas:
+
+1. Base `df_migracion`: crea el esquema viejo (0001–0003), le mete datos **con bases**, corre 0004 (dos veces) y la
+   semilla, y revisa que todo quedó convertido (curva por talla, tela usada sumada, líneas sin base, colores).
+2. Base `df_prueba`: esquema completo + semilla, y comprueba consecutivos, reasignación, prefijos, roles, rollos,
+   kardex, consumo de tela, entrega de insumos, códigos de barras, que los costos solo los vea el admin, y que dos
+   personas a la vez no saquen el mismo código de orden, de rollo ni de barras.
 
 ---
 
@@ -176,7 +232,8 @@ prefijos, roles y que dos personas creando a la vez no saquen el mismo código.
 El plan gratis de Supabase **no** guarda copias descargables. Una vez por semana (o antes de cambios grandes):
 
 - **Table Editor** → abra cada tabla (`ordenes_corte`, `remisiones`, `inspecciones_calidad`,
-  `ingresos_bodega`, `terceros`) → botón **Export** → **Export as CSV**, y guarde los archivos en Google Drive.
+  `ingresos_bodega`, `terceros`, `rollos_tela`, `movimientos_material`, `codigos_barras`, `insumos`,
+  `referencias`) → botón **Export** → **Export as CSV**, y guarde los archivos en Google Drive.
 - Si el negocio ya depende de la app, el plan **Pro** (unos 25 dólares al mes) hace copias diarias automáticas.
 
 ## Si algo sale mal
@@ -188,4 +245,9 @@ El plan gratis de Supabase **no** guarda copias descargables. Una vez por semana
 | La app abre pero no muestra nada | Revise en Vercel que las dos variables estén bien escritas y haga **Redeploy**. |
 | "No se puede cambiar el prefijo de …" | Es a propósito: ese satélite ya tiene órdenes impresas con su código. |
 | "Las órdenes de corte no se borran" | Es a propósito: se **anulan** y el código queda usado para siempre. |
+| "El código de barras de … no se puede cambiar ni borrar" | Es a propósito: la etiqueta ya puede estar impresa y pegada en la prenda. |
+| "La tela entra por rollos" | Las telas se registran en **Inventario → Registrar rollos**, no como entrada suelta. |
+| "El rollo R0003 es de otra tela" | Elija rollos de la misma tela de la orden. |
+| Producción o bodega ven los costos vacíos | Es a propósito: los costos solo los ve el admin. |
+| Un SKU nuevo sacó un código menor a 77000001057 | Se cargaron ingresos antes que la semilla: corra `seed.sql` **antes** del primer ingreso a bodega. |
 | La app dice que el proyecto no responde | El proyecto gratis se durmió: entre a Supabase y haga clic en **Restore project**. |

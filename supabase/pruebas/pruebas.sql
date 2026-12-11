@@ -23,7 +23,7 @@ select pg_temp.igual((select count(*) from tonos), 12::bigint, 'tonos');
 select pg_temp.igual((select count(*) from insumos), 11::bigint, 'insumos');
 select pg_temp.igual((select count(*) from codigos_barras), 1056::bigint, 'códigos de barras del catálogo');
 select pg_temp.igual((select count(*) from telas), 8::bigint, 'telas');
-select pg_temp.igual((select tarifas from terceros where id = 'sat-jsq'), '{"CONFECCION": 7500}'::jsonb, 'tarifa JSQ');
+select pg_temp.igual((select tarifas from terceros where id = 'sat-jsq'), '{"CONFECCION": 7500, "GARRA": 0}'::jsonb, 'tarifa JSQ');
 
 -- ---------- Formato del código ----------
 select pg_temp.igual(formatear_codigo_satelite('WA', 1), 'WA001', 'código 1');

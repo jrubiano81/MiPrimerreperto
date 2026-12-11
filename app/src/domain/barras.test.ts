@@ -167,7 +167,7 @@ describe('tsplEtiquetas', () => {
     const t = tsplEtiquetas([etq({ titulo: 'PANTALÓN NIÑA', subtitulo: 'Frosteado Matizado Bebé "FB"' })], CONFIG_ETIQUETA_DEFECTO)
     expect(t).toContain('"PANTALON NINA"')
     expect(t).toContain("Frosteado Matizado Bebe 'FB'")
-    expect(t).not.toMatch(/[^\x00-\x7f]/)
+    expect([...t].every((c) => c.charCodeAt(0) < 128)).toBe(true)
     expect(textoTspl('Ñandú · áéíóú ÁÉÍÓÚ ü')).toBe('Nandu - aeiou AEIOU u')
   })
 

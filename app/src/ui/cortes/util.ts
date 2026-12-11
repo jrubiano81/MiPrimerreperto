@@ -1,3 +1,4 @@
+import { useState } from 'react'
 import { balanceLote } from '../../domain/balance'
 import { formatearCodigoSatelite, siguienteConsecutivoSatelite } from '../../domain/consecutivo'
 import type {
@@ -104,3 +105,28 @@ export function leerEntero(v: string): number | undefined {
   const t = v.replace(/\D/g, '')
   return t ? Number(t) : undefined
 }
+
+/** Número para un campo de texto: 1500 → '1500'. */
+export const str = (v: number | undefined) => (v === undefined ? '' : String(v))
+/** Decimal para un campo de texto: 1.5 → '1,5'. */
+export const dec = (v: number | undefined) => (v === undefined ? '' : String(v).replace('.', ','))
+
+/** Envuelve el guardado: muestra el error del repo o cierra el formulario. */
+export function useGuardar(onListo: () => void) {
+  const [error, setError] = useState<string | null>(null)
+  const [guardando, setGuardando] = useState(false)
+  const guardar = async (f: () => Promise<unknown>) => {
+    setGuardando(true)
+    setError(null)
+    try {
+      await f()
+      onListo()
+    } catch (e) {
+      setError(textoError(e))
+    } finally {
+      setGuardando(false)
+    }
+  }
+  return { error, setError, guardando, guardar }
+}
+

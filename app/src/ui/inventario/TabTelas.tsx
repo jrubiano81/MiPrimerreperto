@@ -8,7 +8,8 @@ import { Confirmar } from './comun'
 import { dec, decimal, intentar, textoError } from './util'
 import s from './inventario.module.css'
 
-export function TabTelas({ datos, stock }: { datos: Datos; stock: StockMaterial[] }) {
+/** onCambio: recarga los datos después de guardar (por si el aviso del repo no llega). */
+export function TabTelas({ datos, stock, onCambio }: { datos: Datos; stock: StockMaterial[]; onCambio: () => void }) {
   const [abierta, setAbierta] = useState<string | null>(null)
   const [entrada, setEntrada] = useState<{ telaId?: string } | null>(null)
   const [hecho, setHecho] = useState<RolloTela[] | null>(null)
@@ -37,7 +38,7 @@ export function TabTelas({ datos, stock }: { datos: Datos; stock: StockMaterial[
           datos={datos}
           telaInicial={entrada.telaId}
           onCancelar={() => setEntrada(null)}
-          onListo={(r) => { setEntrada(null); setHecho(r); setAbierta(r[0]?.telaId ?? null) }}
+          onListo={(r) => { setEntrada(null); setHecho(r); setAbierta(r[0]?.telaId ?? null); onCambio() }}
         />
       ) : (
         <div className={s.acciones}>
@@ -84,7 +85,7 @@ export function TabTelas({ datos, stock }: { datos: Datos; stock: StockMaterial[
               </button>
               {open && (
                 <DetalleTela
-                  rollos={rollos} saldos={saldos}
+                  rollos={rollos} saldos={saldos} datos={datos} onCambio={onCambio}
                   onEntrada={() => { setHecho(null); setEntrada({ telaId: t.materialId }) }}
                 />
               )}
@@ -96,8 +97,35 @@ export function TabTelas({ datos, stock }: { datos: Datos; stock: StockMaterial[
   )
 }
 
-function DetalleTela(props: { rollos: RolloTela[]; saldos: Map<string, number>; onEntrada: () => void }) {
+function DetalleTela(props: {
+  rollos: RolloTela[]; saldos: Map<string, number>; onEntrada: () => void; datos: Datos; onCambio: () => void
+}) {
   const [todos, setTodos] = useState(false)
+  const [usuario] = useUsuario()
+  const [errAcabo, setErrAcabo] = useState<string | null>(null)
+  /**
+   * "Se acabó": el rollo se terminó en la mesa pero el sistema todavía le ve metros. Esa diferencia es lo que el
+   * proveedor despachó de menos: se deja en el kardex como AJUSTE negativo para que el saldo quede en 0.
+   */
+  async function seAcabo(r: RolloTela, saldo: number) {
+    const ok = window.confirm(
+      `Vas a CERRAR el rollo ${r.codigo}: el sistema le ve ${dec(saldo)} m que ya no están.\n` +
+      `Queda como faltante del proveedor${r.factura ? ` (factura ${r.factura})` : ''}. ¿Seguro?`,
+    )
+    if (!ok) return
+    setErrAcabo(null)
+    try {
+      await props.datos.repo.registrarMovimientoMaterial({
+        fecha: hoy(), tipo: 'AJUSTE', material: 'TELA', materialId: r.telaId, rolloId: r.id,
+        cantidad: -Math.round(saldo * 100) / 100, documento: r.factura,
+        observaciones: `Rollo ${r.codigo} terminado: faltaron ${dec(saldo)} m frente a lo facturado`,
+        registradoPor: usuario.trim() || 'Sin nombre',
+      })
+      props.onCambio()
+    } catch (e) {
+      setErrAcabo(textoError(e))
+    }
+  }
   const ordenados = [...props.rollos].sort((a, b) => b.codigo.localeCompare(a.codigo))
   const visibles = todos ? ordenados : ordenados.filter((r) => Math.abs(props.saldos.get(r.id) ?? r.metros) > 0.005)
   const hayNegativos = visibles.some((r) => (props.saldos.get(r.id) ?? 0) < -0.005)
@@ -113,15 +141,19 @@ function DetalleTela(props: { rollos: RolloTela[]; saldos: Map<string, number>; 
         <button type="button" className="btn" onClick={props.onEntrada}>+ Entrada de esta tela</button>
       </div>
       {hayNegativos && (
-        <p className={s.aviso}>Los rollos en rojo quedaron con saldo negativo: <b>el proveedor despachó menos</b> metros de los facturados.</p>
+        <p className={s.aviso}>Los rollos en rojo quedaron con saldo negativo: <b>se anotó más tela de la que traía el rollo</b>.
+          Revisa el consumo anotado en la orden, o el rollo traía más metros de los facturados.</p>
       )}
+      <p className="muted" style={{ fontSize: 13 }}>Si un rollo se terminó en la mesa y aquí todavía tiene metros, toca
+        <b> Se acabó</b>: esa diferencia es lo que el proveedor despachó de menos.</p>
+      {errAcabo && <p className="err">{errAcabo}</p>}
       {visibles.length === 0 ? <p className="muted">No hay rollos {todos ? '' : 'con saldo '}de esta tela.</p> : (
         <div className="scroll">
           <table className={s.tabla}>
             <thead>
               <tr>
                 <th>Rollo</th><th>Entrada</th><th>Proveedor</th><th>Factura</th><th>Partida</th>
-                <th className="n">Ancho</th><th className="n">Metros ini.</th><th className="n">Saldo</th>
+                <th className="n">Ancho</th><th className="n">Metros ini.</th><th className="n">Saldo</th><th></th>
               </tr>
             </thead>
             <tbody>
@@ -138,7 +170,12 @@ function DetalleTela(props: { rollos: RolloTela[]; saldos: Map<string, number>; 
                     <td className="n">{dec(r.anchoM)}</td>
                     <td className="n">{dec(r.metros)}</td>
                     <td className={`n ${neg ? s.rojo : ''}`}>
-                      {dec(saldo)}{neg && <div style={{ fontSize: 12, fontWeight: 400, whiteSpace: 'normal' }}>el proveedor despachó menos</div>}
+                      {dec(saldo)}{neg && <div style={{ fontSize: 12, fontWeight: 400, whiteSpace: 'normal' }}>revisa el consumo</div>}
+                    </td>
+                    <td>
+                      {saldo > 0.005 && (
+                        <button type="button" className="btn" onClick={() => void seAcabo(r, saldo)}>Se acabó</button>
+                      )}
                     </td>
                   </tr>
                 )

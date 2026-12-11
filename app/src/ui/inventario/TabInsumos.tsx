@@ -14,7 +14,7 @@ const TITULO: Record<TipoForm, string> = {
   AJUSTE: 'Ajuste por conteo físico',
 }
 
-export function TabInsumos({ datos, stock }: { datos: Datos; stock: StockMaterial[] }) {
+export function TabInsumos({ datos, stock, onCambio }: { datos: Datos; stock: StockMaterial[]; onCambio: () => void }) {
   const [form, setForm] = useState<{ tipo: TipoForm; insumoId?: string } | null>(null)
   const [hecho, setHecho] = useState<string | null>(null)
   const [sel, setSel] = useState<string | undefined>(undefined)
@@ -31,7 +31,7 @@ export function TabInsumos({ datos, stock }: { datos: Datos; stock: StockMateria
           key={form.tipo}
           datos={datos} stock={insumos} tipo={form.tipo} insumoInicial={form.insumoId}
           onCancelar={() => setForm(null)}
-          onListo={(t) => { setForm(null); setHecho(t) }}
+          onListo={(t) => { setForm(null); setHecho(t); onCambio() }}
         />
       ) : (
         <div className={s.acciones}>

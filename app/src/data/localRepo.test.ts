@@ -196,6 +196,17 @@ describe('LocalRepo', () => {
     await expect(repo.registrarRollos([{ ...rollo('tela-oslo', 10, 1.5), registradoPor: '' }])).rejects.toBeInstanceOf(RepoError)
   })
 
+  it('la tela anotada al crear descuenta del kardex y pasa a la orden nueva al reasignar', async () => {
+    const repo = new LocalRepo()
+    const [a] = await repo.registrarRollos([rollo('tela-oslo', 50, 1.5)])
+    const o = await repo.crearOrdenCorte(orden('sat-wa', { telaId: 'tela-oslo', consumoTela: [{ rolloId: a.id, metros: 20 }] }))
+    expect((await repo.listarMovimientosMaterial({ ordenCorteId: o.id })).map((m) => m.cantidad)).toEqual([-20])
+    const nueva = await repo.reasignarSatelite(o.id, 'sat-wig', 'Sin cupo', 'Prueba')
+    expect(await repo.listarMovimientosMaterial({ ordenCorteId: o.id })).toHaveLength(0)
+    expect((await repo.listarMovimientosMaterial({ ordenCorteId: nueva.id })).map((m) => m.cantidad)).toEqual([-20])
+    expect(saldoRollos(await repo.listarRollos(), await repo.listarMovimientosMaterial()).get(a.id)).toBe(30)
+  })
+
   it('registra el consumo de tela por rollos, reemplaza el anterior y permite negativos', async () => {
     const repo = new LocalRepo()
     const [a, b] = await repo.registrarRollos([rollo('tela-oslo', 50, 1.48), rollo('tela-oslo', 40, 1.52)])
@@ -205,7 +216,7 @@ describe('LocalRepo', () => {
     expect(x.telaUsada).toBe(62.35)
     expect(x.consumoTela).toHaveLength(2)
     expect((await repo.listarMovimientosMaterial({ ordenCorteId: o.id })).map((m) => m.cantidad)).toEqual([-50, -12.35])
-    // Reemplaza: el rollo A se pasa (el proveedor despachó menos) y no falla.
+    // Reemplaza: el rollo A se pasa (se anotó más de lo que traía) y no falla.
     x = await repo.registrarConsumoCorte(o.id, [{ rolloId: a.id, metros: 53 }], 'Prueba')
     expect(x.telaUsada).toBe(53)
     const movs = await repo.listarMovimientosMaterial({ ordenCorteId: o.id })

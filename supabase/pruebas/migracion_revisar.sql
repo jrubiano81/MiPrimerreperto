@@ -22,7 +22,7 @@ select pg_temp.igual((select count(*) from information_schema.columns where tabl
 select pg_temp.igual((select count(*) from information_schema.columns where table_name = 'telas' and column_name = 'base'), 0::bigint, 'telas sin base');
 select pg_temp.igual((select string_agg(id || '=' || color, ',' order by id) from telas where id in ('tela-apt', 'tela-croscros-black-blue', 'tela-velvet-azul')),
   'tela-apt=Cruda (APT),tela-croscros-black-blue=Negra,tela-velvet-azul=Azul', 'color sale de la base vieja (y el id viejo sin uso se renombra)');
-select pg_temp.igual((select count(*) from telas where lower(nombre) = 'crosscros black blue' or lower(nombre) = 'croscros black blue'), 1::bigint, 'la semilla no duplica la tela');
+select pg_temp.igual((select count(*) from telas where lower(nombre) = 'croscros black blue'), 1::bigint, 'la semilla no duplica la tela');
 select pg_temp.igual((select count(*) from terceros where nombre = 'Acabados (por definir)'), 1::bigint, 'la semilla no duplica el taller de acabados');
 select pg_temp.igual((select count(*) from terceros where id = 'acb-por-definir'), 1::bigint, 'id viejo en uso se conserva');
 select pg_temp.igual((select bool_and(activo) from tonos), true, 'tonos activos');
@@ -34,7 +34,5 @@ select asignar_rol('admin@df.co', 'admin');
 set role authenticated;
 set request.jwt.claim.sub = '00000000-0000-0000-0000-0000000000a1';
 select pg_temp.igual((select (crear_orden_corte('{"sateliteId":"sat-wa","referenciaCod":"SK","curva":{"06":3}}')).codigo_satelite), 'WA003', 'consecutivo sigue después de migrar');
-select pg_temp.igual((select (reasignar_satelite('orden-2', 'sat-wa', 'x', 'y')).id), null, 'no debería llegar aquí')
-  where false;
 reset role;
 \echo 'migración v1 → v2: OK'

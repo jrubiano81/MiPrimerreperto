@@ -266,7 +266,7 @@ interface PasoEjemplo {
   reasignarA?: string
   /** Metros a descontar de los rollos de la tela (consumo real). Si no, solo se anota `telaUsada`. */
   consumoRollosM?: number
-  /** Metros que el último rollo usado queda en negativo (el proveedor despachó menos). */
+  /** Metros que el último rollo usado queda en negativo (se anotó más tela de la que traía: hay que revisar el consumo). */
   pasarseM?: number
 }
 
@@ -394,7 +394,7 @@ export async function datosDeEjemplo(repo: Repo): Promise<string[]> {
     // 8. Recién cortada: aún en sede. El último rollo traía menos metros de los facturados (queda en negativo).
     {
       orden: nuevaOrden(1, 'SK', 'sat-wa', curvaDe(T_PANTALON, [20, 30, 40, 50, 40, 30, 20, 10]), 'tela-velvet-azul', 240),
-      hasta: 'CORTE', dias: [], consumoRollosM: 200, pasarseM: 1.6,
+      hasta: 'CORTE', dias: [], consumoRollosM: 230, pasarseM: 1.6,
     },
   ]
 
@@ -423,8 +423,8 @@ export async function datosDeEjemplo(repo: Repo): Promise<string[]> {
 }
 
 /**
- * Saca `metros` de los rollos en orden (FIFO). Con `pasarseM` el último rollo usado se gasta completo y además
- * queda en negativo por esa cantidad (el proveedor despachó menos de lo facturado), como pasa en la vida real.
+ * Saca `metros` de los rollos en orden (FIFO). Con `pasarseM` se gastan rollos completos y el último queda además
+ * en negativo por esa cantidad (se anotó más tela de la que traía el rollo), para que se vea la alerta.
  */
 function repartirEnRollos(
   rollos: RolloTela[], saldo: Map<string, number>, metros: number, pasarseM = 0,
@@ -436,11 +436,12 @@ function repartirEnRollos(
     if (falta <= 0) break
     const hay = saldo.get(r.id) ?? 0
     if (hay <= 0.05) continue
-    const ultimo = falta <= hay
-    const saca = r1(ultimo ? (pasarseM > 0 ? hay + pasarseM : falta) : hay)
+    let saca = pasarseM > 0 ? hay : Math.min(hay, falta)
+    falta = r1(falta - saca)
+    if (pasarseM > 0 && falta <= 0) saca += pasarseM
+    saca = r1(saca)
     out.push({ rolloId: r.id, metros: saca })
     saldo.set(r.id, r1(hay - saca))
-    falta = ultimo ? 0 : r1(falta - saca)
   }
   return out
 }

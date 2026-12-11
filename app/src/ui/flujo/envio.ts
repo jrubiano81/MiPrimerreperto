@@ -1,7 +1,7 @@
 /* Reglas de apoyo del envío: a quién se le puede mandar y qué insumos se le entregan al taller. */
 import { insumosParaEnvio, stockMateriales } from '../../domain/materiales'
 import { TERCERO_DE_PROCESO } from '../../domain/types'
-import type { InsumoEntregado, Maestros, OrdenCorte, Proceso, Remision, StockMaterial, Tercero } from '../../domain/types'
+import type { Curva, InsumoEntregado, Maestros, OrdenCorte, Proceso, Remision, StockMaterial, Tercero } from '../../domain/types'
 import type { Datos } from '../hooks'
 import type { Mapa } from './estado'
 import type { Ctx } from './textos'
@@ -59,9 +59,11 @@ export function insumosConfeccionManual(valores: Mapa, ctx: Ctx): InsumoEntregad
 /** Propuesta del dominio; si el dominio aún no está listo devuelve null. */
 export function propuestaInsumos(
   orden: OrdenCorte, proceso: ProcesoInsumos, piezas: number, remisiones: Remision[], maestros: Maestros,
+  curvaEnvio?: Curva,
 ): { insumoId: string; nombre: string; cantidad: number }[] | null {
   try {
-    return insumosParaEnvio(orden, proceso, piezas, remisiones, maestros)
+    // Con la curva del envío, el dominio calcula por talla (cremallera 12 cm solo por las tallas 06/08/10 que van).
+    return insumosParaEnvio(orden, proceso, piezas, remisiones, maestros, curvaEnvio)
   } catch {
     return null
   }

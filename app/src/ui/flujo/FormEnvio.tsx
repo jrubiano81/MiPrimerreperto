@@ -62,22 +62,25 @@ export default function FormEnvio(props: { ctx: Ctx; proceso: Proceso; onGuardad
     }
   }
   const total = lineas.reduce((a, l) => a + l.cantidad, 0)
+  const curvaEnvio: Record<string, number> = {}
+  for (const l of lineas) curvaEnvio[l.talla] = (curvaEnvio[l.talla] ?? 0) + l.cantidad
+  const claveCurva = JSON.stringify(curvaEnvio)
   if (!terceroId) errores.push(`Elige a quién se le manda (${NOMBRE_PROCESO[proceso].toLowerCase()}).`)
   if (regreso < fecha) errores.push('La fecha de regreso no puede ser antes de la fecha de envío.')
 
   // Insumos: con ficha técnica se proponen solos (y descuentan inventario); órdenes viejas: a mano como antes.
   const modoInsumos: 'ficha' | 'manual' | null =
     llevaInsumos(proceso) && tieneFicha(orden) ? 'ficha' : proceso === 'CONFECCION' ? 'manual' : null
-  const [ajuste, setAjuste] = useState<{ total: number; cant: Record<string, number> }>({ total: -1, cant: {} })
+  const [ajuste, setAjuste] = useState<{ total: string; cant: Record<string, number> }>({ total: '', cant: {} })
   const [extras, setExtras] = useState<Record<string, number>>({})
   const [insumosManual, setInsumosManual] = useState<InsumoEntregado[] | null>(null)
 
   let filasFicha: FilaFicha[] = []
   let propuestaLista = true
   if (modoInsumos === 'ficha') {
-    const prop = propuestaInsumos(orden, proceso as ProcesoInsumos, total, datos.remisiones, m)
+    const prop = propuestaInsumos(orden, proceso as ProcesoInsumos, total, datos.remisiones, m, curvaEnvio)
     propuestaLista = prop !== null
-    const vigentes = ajuste.total === total ? ajuste.cant : {}
+    const vigentes = ajuste.total === claveCurva ? ajuste.cant : {}
     filasFicha = (prop ?? []).map((p) => ({
       insumoId: p.insumoId, nombre: p.nombre, propuesto: p.cantidad, cantidad: vigentes[p.insumoId] ?? p.cantidad, extra: false,
     }))
@@ -217,18 +220,18 @@ export default function FormEnvio(props: { ctx: Ctx; proceso: Proceso; onGuardad
       {modoInsumos === 'ficha' && (
         <InsumosFicha
           ctx={ctx} proceso={proceso as ProcesoInsumos} total={total} filas={filasFicha} propuestaLista={propuestaLista}
-          stock={stock} ajustado={ajuste.total === total && Object.keys(ajuste.cant).length > 0}
+          stock={stock} ajustado={ajuste.total === claveCurva && Object.keys(ajuste.cant).length > 0}
           onCantidad={(f, n) => {
             if (f.extra) setExtras({ ...extras, [f.insumoId]: n })
-            else setAjuste({ total, cant: { ...(ajuste.total === total ? ajuste.cant : {}), [f.insumoId]: n } })
+            else setAjuste({ total: claveCurva, cant: { ...(ajuste.total === claveCurva ? ajuste.cant : {}), [f.insumoId]: n } })
           }}
           onQuitar={(f) => {
             if (f.extra) { const x = { ...extras }; delete x[f.insumoId]; setExtras(x) } else {
-              setAjuste({ total, cant: { ...(ajuste.total === total ? ajuste.cant : {}), [f.insumoId]: 0 } })
+              setAjuste({ total: claveCurva, cant: { ...(ajuste.total === claveCurva ? ajuste.cant : {}), [f.insumoId]: 0 } })
             }
           }}
           onAgregar={(id) => setExtras({ ...extras, [id]: 0 })}
-          onRecalcular={() => setAjuste({ total: -1, cant: {} })}
+          onRecalcular={() => setAjuste({ total: '', cant: {} })}
         />
       )}
 

@@ -1,6 +1,6 @@
-import type { Fecha, Maestros, MovimientoMaterial, OrdenCorte, Proceso, Remision, RolloTela, StockMaterial } from './types'
+import type { Curva, Fecha, Maestros, MovimientoMaterial, OrdenCorte, Proceso, Remision, RolloTela, StockMaterial } from './types'
 import { cuentasDeOrden, esFecha, num, sumaCurva, totalConteo } from './motor'
-import { techo } from './ficha'
+import { insumosDeOrden, techo } from './ficha'
 
 /** Quita el ruido de coma flotante en saldos (50,3 − 12,1 = 38,2 y no 38,199999…). */
 const limpio = (n: number) => Math.round(n * 1000) / 1000
@@ -149,6 +149,11 @@ export function piezasPorEnviar(orden: OrdenCorte, proceso: Proceso, remisiones:
  * - piezasPendientesDeEnviar = `piezasPorEnviar` (cortado − faltantes de pasos anteriores − ya enviado al proceso).
  *   Si se envía todo lo pendiente (o más), se propone todo el pendiente de insumos.
  * - Solo devuelve insumos con cantidad > 0, en el orden de insumosRequeridos.
+ *
+ * `curvaEnvio` (opcional, recomendado): las piezas por talla que se envían ahora. Si viene, en vez del reparto
+ * proporcional se calcula por talla con la ficha de la referencia (insumosDeOrden con esa curva y la tela de la orden,
+ * solo los que se entregan en `proceso`), limitado a lo pendiente de la orden por insumo (requerido − ya entregado).
+ * Así, si la talla 06 va en 0, no se proponen cremalleras de 12 cm para ella. En ese modo `piezasEnvio` no se usa.
  */
 export function insumosParaEnvio(
   orden: OrdenCorte,
@@ -156,11 +161,12 @@ export function insumosParaEnvio(
   piezasEnvio: number,
   remisiones: Remision[],
   maestros: Maestros,
+  curvaEnvio?: Curva,
 ): { insumoId: string; nombre: string; cantidad: number }[] {
   const reqs = (orden.insumosRequeridos ?? []).filter((r) => r.seEntregaEn === proceso)
   if (reqs.length === 0) return []
   const envio = Math.max(0, num(piezasEnvio))
-  if (envio === 0) return []
+  if (!curvaEnvio && envio === 0) return []
 
   const propias = remisiones.filter((r) => r.ordenCorteId === orden.id)
   const entregado = new Map<string, number>()
@@ -170,10 +176,27 @@ export function insumosParaEnvio(
       if (ins.insumoId) entregado.set(ins.insumoId, (entregado.get(ins.insumoId) ?? 0) + num(ins.cantidad))
     }
   }
-  const porEnviar = piezasPorEnviar(orden, proceso, propias)
-
   const requerido = new Map<string, number>()
   for (const r of reqs) requerido.set(r.insumoId, (requerido.get(r.insumoId) ?? 0) + num(r.cantidad))
+  const nombreDe = (id: string) => (maestros.insumos ?? []).find((i) => i.id === id)?.nombre ?? id
+
+  if (curvaEnvio) {
+    const ref = maestros.referencias.find((r) => r.cod === orden.referenciaCod)
+    if (!ref) return []
+    const porTalla = new Map<string, number>()
+    for (const r of insumosDeOrden(ref, curvaEnvio, orden.telaId, maestros)) {
+      if (r.seEntregaEn === proceso) porTalla.set(r.insumoId, (porTalla.get(r.insumoId) ?? 0) + r.cantidad)
+    }
+    const res: { insumoId: string; nombre: string; cantidad: number }[] = []
+    for (const [insumoId, q] of requerido) {
+      const pendiente = Math.max(0, q - (entregado.get(insumoId) ?? 0))
+      const cantidad = Math.min(pendiente, porTalla.get(insumoId) ?? 0)
+      if (cantidad > 0) res.push({ insumoId, nombre: nombreDe(insumoId), cantidad })
+    }
+    return res
+  }
+
+  const porEnviar = piezasPorEnviar(orden, proceso, propias)
 
   const res: { insumoId: string; nombre: string; cantidad: number }[] = []
   for (const [insumoId, q] of requerido) {
@@ -181,8 +204,7 @@ export function insumosParaEnvio(
     if (pendiente === 0) continue
     const cantidad = porEnviar <= 0 || envio >= porEnviar ? pendiente : Math.min(pendiente, techo((pendiente * envio) / porEnviar))
     if (cantidad <= 0) continue
-    const nombre = (maestros.insumos ?? []).find((i) => i.id === insumoId)?.nombre ?? insumoId
-    res.push({ insumoId, nombre, cantidad })
+    res.push({ insumoId, nombre: nombreDe(insumoId), cantidad })
   }
   return res
 }

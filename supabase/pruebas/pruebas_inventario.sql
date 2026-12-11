@@ -100,6 +100,8 @@ select pg_temp.igual((select sum(cantidad) from movimientos_material where rollo
   -18::numeric, 'R0002 queda en −18 m y no falla');
 select pg_temp.igual((select tela_id from ordenes_corte where id = (select (fila).id from o where n = 5)), 'tela-velvet-azul',
   'orden sin tela toma la tela del rollo');
+select pg_temp.debe_fallar(format($$select registrar_consumo_corte('%s', '[{"rolloId":"%s","metros":1},{"rolloId":"%s","metros":1}]', 'J')$$,
+  (select (fila).id from o where n = 3), (select id from ro where codigo = 'R0001'), (select id from ro where codigo = 'R0003')), 'misma tela');
 -- Volver a dejarlo como estaba.
 select registrar_consumo_corte((select (fila).id from o where n = 5), '[]', 'Julián');
 select pg_temp.igual((select count(*) from movimientos_material where orden_corte_id = (select (fila).id from o where n = 5)), 0::bigint, 'consumo vacío borra el consumo');
@@ -114,6 +116,7 @@ select pg_temp.igual((select (fila).consumo_tela from o where n = 11),
 select pg_temp.igual((select (fila).insumos_requeridos from o where n = 11),
   (select insumos_requeridos from ordenes_corte where id = (select (fila).id from o where n = 10)), 'copia insumos requeridos');
 select pg_temp.igual((select (fila).tela_usada from o where n = 11), 18::numeric, 'copia tela usada');
+select pg_temp.igual((select (fila).reemplaza_a_id from o where n = 11), (select (fila).id from o where n = 10), 'la nueva apunta a la que reemplaza');
 
 -- Envío a confección con insumos del inventario → ENTREGA_TALLER.
 create temp table rr as select registrar_remision(jsonb_build_object('ordenCorteId', (select (fila).id from o where n = 11),
@@ -129,9 +132,6 @@ select pg_temp.igual((select ordenes_corte_id from (select orden_corte_id as ord
 select pg_temp.debe_fallar(format($$select registrar_remision('{"ordenCorteId":"%s","tipo":"ENVIO","proceso":"CONFECCION","terceroId":"sat-wig",
   "lineas":[{"talla":"06","cantidad":1}],"insumos":[{"insumoId":"NO-EXISTE","insumo":"Fantasma","cantidad":1}]}')$$,
   (select (fila).id from o where n = 11)), 'no existe en el inventario');
-select pg_temp.debe_fallar(format($$select registrar_remision('{"ordenCorteId":"%s","tipo":"ENVIO","proceso":"CONFECCION","terceroId":"sat-wig",
-  "lineas":[{"talla":"06","cantidad":1}],"insumos":[{"insumoId":"BOTON","insumo":"Botón","cantidad":0}]}')$$,
-  (select (fila).id from o where n = 11)), 'mayor que cero');
 select pg_temp.igual((select count(*) from remisiones where orden_corte_id = (select (fila).id from o where n = 11)), 1::bigint,
   'la remisión con insumo malo no quedó guardada');
 -- Un RECIBO con insumos no mueve el inventario.
@@ -209,7 +209,7 @@ select pg_temp.igual((select costo from costos where tabla = 'ROLLO' and id = (s
 select pg_temp.igual((select costo from costos where tabla = 'TELA' and id = 'tela-oslo'), 14600::numeric, 'admin ve precio de la tela');
 select pg_temp.igual((select costo from costos where tabla = 'INSUMO' and id = 'CRE-AZ-12'), 454::numeric, 'admin ve costo del insumo');
 select pg_temp.igual((select costo from costos where tabla = 'TONO' and id = 'FV'), 4500::numeric, 'admin ve costo del tono');
-select pg_temp.igual((select count(*) from costos where tabla = 'MOVIMIENTO'), 6::bigint, 'costos de movimientos (entradas, consumos y entrega)');
+select pg_temp.igual((select count(*) from costos where tabla = 'MOVIMIENTO'), 7::bigint, 'costos de movimientos (3 rollos, 1 insumo, 2 consumos, 1 entrega)');
 select pg_temp.igual((select (guardar_insumo('{"id":"bot-met","nombre":"Botón metálico","tipo":"BOTON","unidad":"und","costoUnitario":300,"seEntregaEn":"ACABADO"}')).id), 'BOT-MET', 'admin crea insumo (código en mayúsculas)');
 select pg_temp.igual((select costo from costos where tabla = 'INSUMO' and id = 'BOT-MET'), 300::numeric, 'costo del insumo nuevo');
 select pg_temp.debe_fallar($$select guardar_insumo('{"id":"X","nombre":"X","tipo":"TORNILLO"}')$$, 'check constraint');

@@ -17,7 +17,7 @@ import Pendiente from './ui/pages/Pendiente'
  *  /referencias           Referencias + ficha técnica    → ui/pages/Referencias.tsx    (cortes)
  *  /inventario            Telas, insumos, producto term. → ui/pages/Inventario.tsx     (inventario)
  *  /etiquetas             Etiquetas con código de barras→ ui/pages/Etiquetas.tsx      (inventario)
- *                         (?ingreso=<id> | ?lote=<id> | ?rollos=<id,id>)
+ *                         (?ingreso=<id> | ?lote=<id> | ?rollos=<id,id> | ?skus=SKU:cantidad,SKU:cantidad)
  */
 const p = (f: () => Promise<{ default: React.ComponentType }>) => lazy(f)
 const paginas = import.meta.glob('./ui/pages/*.tsx')

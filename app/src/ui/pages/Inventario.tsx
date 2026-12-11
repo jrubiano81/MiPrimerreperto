@@ -20,7 +20,7 @@ const PESTANAS: [Pestana, string][] = [
 const CLAVE_PESTANA = 'df-inventario-pestana'
 
 export default function Inventario() {
-  const { datos, error } = useDatos()
+  const { datos, error, recargar } = useDatos()
   const [pestana, setPestanaState] = useState<Pestana>(() => {
     const p = sessionStorage.getItem(CLAVE_PESTANA)
     return PESTANAS.some(([x]) => x === p) ? (p as Pestana) : 'TELAS'
@@ -64,8 +64,8 @@ export default function Inventario() {
 
       <Pestanas opciones={PESTANAS} valor={pestana} onChange={setPestana} />
 
-      {pestana === 'TELAS' && <TabTelas datos={datos} stock={materiales} />}
-      {pestana === 'INSUMOS' && <TabInsumos datos={datos} stock={materiales} />}
+      {pestana === 'TELAS' && <TabTelas datos={datos} stock={materiales} onCambio={recargar} />}
+      {pestana === 'INSUMOS' && <TabInsumos datos={datos} stock={materiales} onCambio={recargar} />}
       {pestana === 'PRODUCTO' && (
         <>
           {errProd && <p className="err">No se pudo calcular el producto terminado: {errProd}</p>}

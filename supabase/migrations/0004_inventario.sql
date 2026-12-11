@@ -187,6 +187,12 @@ alter table public.ordenes_corte add column if not exists consumo_tela jsonb not
 alter table public.ordenes_corte add column if not exists insumos_requeridos jsonb
   check (insumos_requeridos is null or jsonb_typeof(insumos_requeridos) = 'array');
 
+-- ---------- Orden reasignada: enlace a la orden que reemplaza (estaba en el contrato y faltaba en la tabla) ----------
+alter table public.ordenes_corte add column if not exists reemplaza_a_id text references public.ordenes_corte (id) on delete restrict;
+update public.ordenes_corte n set reemplaza_a_id = v.id
+  from public.ordenes_corte v
+ where v.anulada ->> 'reemplazadaPorId' = n.id and n.reemplaza_a_id is null;
+
 -- ---------- Ingreso a bodega: observaciones (estaba en el contrato y faltaba en la tabla) ----------
 alter table public.ingresos_bodega add column if not exists observaciones text;
 
@@ -362,7 +368,7 @@ begin
     numero, satelite_id, consecutivo_satelite, codigo_satelite, fecha, referencia_cod,
     coleccion, mercado, descripcion, curva, tela_id, tela_usada, unidad_tela, consumo_tela, insumos_requeridos,
     trazo, fecha_corte, ruta, terceros_planeados, cortado_por, revisado_por, observaciones, estado, anulada,
-    creado_en, creado_por
+    reemplaza_a_id, creado_en, creado_por
   ) values (
     v_numero, p_satelite.id, v_consec, public.formatear_codigo_satelite(p_satelite.prefijo, v_consec),
     coalesce((p ->> 'fecha')::date, current_date),
@@ -380,7 +386,7 @@ begin
     coalesce(p -> 'ruta', '["CONFECCION","TINTORERIA","ACABADO"]'::jsonb),
     case when jsonb_typeof(p -> 'tercerosPlaneados') = 'object' then p -> 'tercerosPlaneados' end,
     nullif(p ->> 'cortadoPor', ''), nullif(p ->> 'revisadoPor', ''), nullif(p ->> 'observaciones', ''),
-    'CORTADO', null, now(),
+    'CORTADO', null, nullif(p ->> 'reemplazaAId', ''), now(),
     coalesce(p ->> 'creadoPor', '')
   )
   returning * into v_fila;
@@ -398,6 +404,8 @@ as $$
 declare
   c        record;
   v_rollo  public.rollos_tela;
+  v_precio integer;
+  v_tela1  text;
   v_lista  jsonb := '[]'::jsonb;
   v_total  numeric := 0;
   v_fila   public.ordenes_corte;
@@ -429,11 +437,17 @@ begin
         v_rollo.codigo, (select t.nombre from public.telas t where t.id = v_rollo.tela_id), p_orden.codigo_satelite
         using hint = 'consumoTela';
     end if;
+    -- Orden sin tela: todos los rollos deben ser de la misma tela (esa queda como la tela de la orden).
+    v_tela1 := coalesce(v_tela1, v_rollo.tela_id);
+    if p_orden.tela_id is null and v_rollo.tela_id <> v_tela1 then
+      raise exception 'Los rollos deben ser todos de la misma tela.' using hint = 'consumoTela';
+    end if;
+    select t.precio_metro into v_precio from public.telas t where t.id = v_rollo.tela_id;
 
     perform public._insertar_movimiento(jsonb_build_object(
       'fecha', coalesce(p_orden.fecha_corte, p_orden.fecha),
       'tipo', 'CONSUMO_CORTE', 'material', 'TELA', 'materialId', v_rollo.tela_id, 'rolloId', v_rollo.id,
-      'cantidad', -c.metros, 'costoUnitario', v_rollo.costo_metro, 'ordenCorteId', p_orden.id,
+      'cantidad', -c.metros, 'costoUnitario', coalesce(v_rollo.costo_metro, v_precio), 'ordenCorteId', p_orden.id,
       'terceroId', p_orden.satelite_id,
       'observaciones', 'Corte ' || p_orden.codigo_satelite || ' · rollo ' || v_rollo.codigo,
       'registradoPor', coalesce(p_por, '')));
@@ -444,6 +458,7 @@ begin
   update public.ordenes_corte o
      set consumo_tela = v_lista,
          tela_usada = case when jsonb_array_length(v_lista) > 0 then v_total else o.tela_usada end,
+         unidad_tela = case when jsonb_array_length(v_lista) > 0 then 'm' else o.unidad_tela end,
          tela_id = coalesce(o.tela_id, (select r.tela_id from public.rollos_tela r
                                          where r.id = v_lista -> 0 ->> 'rolloId'))
    where o.id = p_orden.id
@@ -551,7 +566,11 @@ begin
       'trazo', v_orden.trazo,
       'fechaCorte', v_orden.fecha_corte,
       'ruta', v_orden.ruta,
-      'tercerosPlaneados', v_orden.terceros_planeados,
+      -- Si el satélite viejo iba a poner la garra, ahora la pone el nuevo.
+      'tercerosPlaneados', case when v_orden.terceros_planeados ->> 'GARRA' = v_orden.satelite_id
+                                then jsonb_set(v_orden.terceros_planeados, '{GARRA}', to_jsonb(v_sat.id))
+                                else v_orden.terceros_planeados end,
+      'reemplazaAId', v_orden.id,
       'cortadoPor', v_orden.cortado_por,
       'revisadoPor', v_orden.revisado_por,
       'observaciones', concat_ws(' · ', v_orden.observaciones,
@@ -664,14 +683,12 @@ begin
       select e ->> 'insumoId' as insumo_id, (e ->> 'cantidad')::numeric as cantidad, e ->> 'insumo' as nombre
         from jsonb_array_elements(v_fila.insumos) e
        where coalesce(e ->> 'insumoId', '') <> ''
+         and coalesce((e ->> 'cantidad')::numeric, 0) > 0  -- lo que va en 0 no se entrega
     loop
       select * into v_insumo from public.insumos i where i.id = v_ins.insumo_id;
       if not found then
         raise exception 'El insumo % no existe en el inventario.', coalesce(v_ins.nombre, v_ins.insumo_id)
           using hint = 'insumos';
-      end if;
-      if v_ins.cantidad is null or v_ins.cantidad <= 0 then
-        raise exception 'La cantidad de % debe ser mayor que cero.', v_insumo.nombre using hint = 'insumos';
       end if;
       perform public._insertar_movimiento(jsonb_build_object(
         'fecha', v_fila.fecha, 'tipo', 'ENTREGA_TALLER', 'material', 'INSUMO', 'materialId', v_insumo.id,
@@ -738,8 +755,9 @@ begin
 
     perform public._insertar_movimiento(jsonb_build_object(
       'fecha', v_rollo.fecha_entrada, 'tipo', 'ENTRADA', 'material', 'TELA', 'materialId', v_tela.id,
-      'rolloId', v_rollo.id, 'cantidad', v_rollo.metros, 'costoUnitario', v_rollo.costo_metro,
-      'documento', v_rollo.factura, 'observaciones', 'Entrada rollo ' || v_rollo.codigo,
+      'rolloId', v_rollo.id, 'cantidad', v_rollo.metros, 'costoUnitario', coalesce(v_rollo.costo_metro, v_tela.precio_metro),
+      'documento', v_rollo.factura,
+      'observaciones', concat_ws(' · ', 'Entrada rollo ' || v_rollo.codigo, 'Partida ' || v_rollo.partida),
       'registradoPor', v_rollo.registrado_por));
     return next v_rollo;
   end loop;

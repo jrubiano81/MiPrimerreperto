@@ -3,11 +3,9 @@ import { validarPrefijo } from '../../domain/consecutivo'
 import type { Insumo, Proceso, Tela, Tercero, TipoInsumo, TipoTercero, Tono } from '../../domain/types'
 import type { Datos } from '../hooks'
 import { NOMBRE_PROCESO, NOMBRE_TIPO_INSUMO } from '../format'
-import { leerEntero, leerNumero, PROCESOS_DE_TIPO, siguienteCodigo, textoError, ultimoCodigo } from './util'
+import { dec, leerEntero, leerNumero, PROCESOS_DE_TIPO, siguienteCodigo, str, ultimoCodigo, useGuardar } from './util'
 import s from './cortes.module.css'
 
-export const str = (v: number | undefined) => (v === undefined ? '' : String(v))
-export const dec = (v: number | undefined) => (v === undefined ? '' : String(v).replace('.', ','))
 
 /** Botones Guardar/Cancelar y el error del repo. */
 export function Pie({ error, guardando, onCancelar }: { error: string | null; guardando: boolean; onCancelar: () => void }) {
@@ -20,25 +18,6 @@ export function Pie({ error, guardando, onCancelar }: { error: string | null; gu
       </div>
     </>
   )
-}
-
-/** Envuelve el guardado: muestra el error del repo o cierra el formulario. */
-export function useGuardar(onListo: () => void) {
-  const [error, setError] = useState<string | null>(null)
-  const [guardando, setGuardando] = useState(false)
-  const guardar = async (f: () => Promise<unknown>) => {
-    setGuardando(true)
-    setError(null)
-    try {
-      await f()
-      onListo()
-    } catch (e) {
-      setError(textoError(e))
-    } finally {
-      setGuardando(false)
-    }
-  }
-  return { error, setError, guardando, guardar }
 }
 
 // ---------------------------------------------------------------- Terceros

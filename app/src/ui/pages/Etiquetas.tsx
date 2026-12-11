@@ -120,13 +120,15 @@ function PantallaEtiquetas({ datos }: { datos: Datos }) {
   }, [claveFaltan, datos.repo])
 
   const armados: Armado[] = items.map((it) => armar(it, { maestros: datos.maestros, rollos: datos.rollos, codigos, config }))
-  const total = armados.reduce((a, x) => a + x.copias, 0)
+  // Solo se imprime lo que tiene código de barras (los SKUs que no existen quedan fuera, con aviso).
+  const imprimibles = armados.filter((a) => a.contenido.codigo)
+  const total = imprimibles.reduce((a, x) => a + x.copias, 0)
   const sinCodigo = armados.filter((a) => !a.contenido.codigo && !a.desconocido).length
   const sinPrecio = [...new Set(armados.map((a) => a.refSinPrecio).filter(Boolean))]
   const desconocidos = armados.filter((a) => a.desconocido).length
 
   // Lista plana (una por copia) y filas según columnas.
-  const planas = armados.flatMap((a) => Array.from({ length: Math.max(0, a.copias) }, () => a.contenido))
+  const planas = imprimibles.flatMap((a) => Array.from({ length: Math.max(0, a.copias) }, () => a.contenido))
   const filas: (typeof planas[number] | null)[][] = []
   for (let i = 0; i < planas.length; i += config.columnas) {
     const f: (typeof planas[number] | null)[] = planas.slice(i, i + config.columnas)
@@ -143,7 +145,7 @@ function PantallaEtiquetas({ datos }: { datos: Datos }) {
   const agregar = (nuevos: ItemEtiqueta[]) => setItems((l) => juntar([...l, ...nuevos]))
 
   function descargarPrn() {
-    const lista: DatosEtiqueta[] = armados.filter((a) => a.copias > 0 && a.tsc.codigo).map((a) => ({ ...a.tsc, copias: a.copias }))
+    const lista: DatosEtiqueta[] = imprimibles.filter((a) => a.copias > 0).map((a) => ({ ...a.tsc, copias: a.copias }))
     const [prn, err] = intentar(() => tsplEtiquetas(lista, config), '')
     if (err) { alert(`No se pudo generar el archivo: ${err}`); return }
     const url = URL.createObjectURL(new Blob([prn], { type: 'text/plain' }))
@@ -209,7 +211,7 @@ function PantallaEtiquetas({ datos }: { datos: Datos }) {
           )}
           {sinCodigo > 0 && !errAsignar && <p className={s.aviso}>Asignando códigos de barras…</p>}
           {errAsignar && <p className="err">No se pudieron asignar los códigos de barras: {errAsignar}</p>}
-          {desconocidos > 0 && <p className={s.aviso}>{desconocidos} renglón(es) con SKU o rollo que no existe en los maestros.</p>}
+          {desconocidos > 0 && <p className={s.aviso}>{desconocidos} renglón(es) con SKU o rollo que no existe en los maestros: no se imprimen.</p>}
         </div>
 
         <div className="panel">

@@ -357,6 +357,17 @@ export class LocalRepo implements Repo {
       creadoEn: ahora(),
     }
     e.ordenes.push(orden)
+    // Si la orden nace con la tela ya anotada por rollos, se descuenta del kardex (igual que en la nube).
+    for (const c of orden.consumoTela ?? []) {
+      const rollo = e.rollos.find((r) => r.id === c.rolloId)
+      if (!rollo) throw err('consumoTela', 'Uno de los rollos de la tela usada no existe.')
+      const tela = e.maestros.telas.find((t) => t.id === rollo.telaId)
+      this.agregarMovimiento(e, {
+        fecha: orden.fechaCorte ?? orden.fecha, tipo: 'CONSUMO_CORTE', material: 'TELA', materialId: rollo.telaId,
+        rolloId: rollo.id, cantidad: -r2(c.metros), costoUnitario: rollo.costoMetro ?? tela?.precioMetro,
+        ordenCorteId: orden.id, documento: orden.codigoSatelite, registradoPor: orden.creadoPor,
+      })
+    }
     return orden
   }
 
@@ -475,6 +486,8 @@ export class LocalRepo implements Repo {
       throw err('sateliteId', `La orden ${o.codigoSatelite} ya salió a confección: no se puede cambiar de satélite.`)
     }
     const base = comoNueva(o)
+    // La tela gastada pasa a la orden nueva: se quitan los consumos de la vieja y crearEn los vuelve a crear.
+    e.movimientos = e.movimientos.filter((m) => !(m.tipo === 'CONSUMO_CORTE' && m.ordenCorteId === o.id))
     const tp = { ...(base.tercerosPlaneados ?? {}) }
     if (tp.GARRA === o.sateliteId) tp.GARRA = nuevoSateliteId
     const copia = this.crearEn(e, {
