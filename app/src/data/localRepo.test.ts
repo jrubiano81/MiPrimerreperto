@@ -1,16 +1,22 @@
 // @vitest-environment jsdom
 import { beforeEach, describe, expect, it } from 'vitest'
 import { balanceLote } from '../domain/balance'
-import type { NuevaOrdenCorte } from '../domain/types'
+import { saldoRollos, stockMateriales } from '../domain/materiales'
+import { CODIGOS_CATALOGO } from './codigosCatalogo'
+import type { NuevaOrdenCorte, NuevoRollo } from '../domain/types'
 import { CLAVE_LOCAL, LocalRepo } from './localRepo'
 import { RepoError } from './repo'
 
 const hoy = () => new Date(Date.now() - 5 * 3600_000).toISOString().slice(0, 10)
 
-const orden = (sateliteId = 'sat-wa'): NuevaOrdenCorte => ({
+const orden = (sateliteId = 'sat-wa', extra: Partial<NuevaOrdenCorte> = {}): NuevaOrdenCorte => ({
   sateliteId, fecha: hoy(), referenciaCod: 'SK',
-  curva: { INDIGO: { '06': 10, '08': 20 } }, telaUsada: { INDIGO: 30 }, unidadTela: 'm', trazo: {},
-  ruta: ['CONFECCION', 'TINTORERIA', 'ACABADO'], creadoPor: 'Prueba',
+  curva: { '06': 10, '08': 20 }, telaUsada: 30, unidadTela: 'm', trazo: {},
+  ruta: ['CONFECCION', 'TINTORERIA', 'ACABADO'], creadoPor: 'Prueba', ...extra,
+})
+
+const rollo = (telaId: string, metros: number, anchoM: number): NuevoRollo => ({
+  telaId, fechaEntrada: hoy(), metros, anchoM, factura: 'FE-1', partida: 'P1', registradoPor: 'Prueba',
 })
 
 describe('LocalRepo', () => {
@@ -22,7 +28,10 @@ describe('LocalRepo', () => {
     expect(m.referencias).toHaveLength(15)
     expect(m.tonos).toHaveLength(12)
     expect(m.telas).toHaveLength(8)
+    expect(m.insumos.map((i) => i.id)).toEqual(expect.arrayContaining(['CRE-AZ-12', 'CRE-NG-15', 'BOTON', 'CARTON', 'ETQ-TALLA']))
+    expect(m.referencias.find((r) => r.cod === 'SK')?.ficha?.length).toBeGreaterThan(0)
     expect(localStorage.getItem(CLAVE_LOCAL)).not.toBeNull()
+    expect(CLAVE_LOCAL).toBe('df-produccion-v2')
   })
 
   it('numera por satélite y globalmente', async () => {
@@ -56,7 +65,7 @@ describe('LocalRepo', () => {
     const a = await repo.crearOrdenCorte(orden())
     await expect(repo.registrarRemision({
       ordenCorteId: a.id, tipo: 'ENVIO', proceso: 'CONFECCION', terceroId: 'sat-wa', fecha: hoy(),
-      lineas: [{ talla: '06', base: 'INDIGO', cantidad: 11 }], registradoPor: 'Prueba',
+      lineas: [{ talla: '06', cantidad: 11 }], registradoPor: 'Prueba',
     })).rejects.toBeInstanceOf(RepoError)
     await expect(repo.guardarTercero({ id: '', tipo: 'SATELITE', nombre: 'Otro', prefijo: 'WA', tarifas: {}, activo: true }))
       .rejects.toBeInstanceOf(RepoError)
@@ -77,7 +86,7 @@ describe('LocalRepo', () => {
     const a = await repo.crearOrdenCorte(orden())
     await repo.registrarRemision({
       ordenCorteId: a.id, tipo: 'ENVIO', proceso: 'CONFECCION', terceroId: 'sat-wa', fecha: hoy(),
-      lineas: [{ talla: '06', base: 'INDIGO', cantidad: 10 }], registradoPor: 'Prueba',
+      lineas: [{ talla: '06', cantidad: 10 }], registradoPor: 'Prueba',
     })
     expect((await repo.getOrdenCorte(a.id))?.estado).toBe('EN_PROCESO')
     expect(avisos).toBe(2)
@@ -100,7 +109,156 @@ describe('LocalRepo', () => {
       ings.filter((i) => i.ordenCorteId === o.id), hoy(),
     ).etapaActual))
     for (const e of ['CORTE', 'CONFECCION', 'TINTORERIA', 'ACABADO', 'CALIDAD', 'BODEGA']) expect(etapas).toContain(e)
+    // Inventario de ejemplo: rollos, kardex y al menos un insumo bajo mínimo.
+    const [rollos, movs, maestros] = await Promise.all([repo.listarRollos(), repo.listarMovimientosMaterial(), repo.getMaestros()])
+    expect(rollos.length).toBeGreaterThan(20)
+    for (const r of rollos) {
+      expect(r.anchoM).toBeGreaterThan(0)
+      expect(r.metros).toBeGreaterThanOrEqual(40)
+      expect(r.metros).toBeLessThanOrEqual(60)
+    }
+    expect(todas.filter((o) => o.consumoTela?.length).length).toBeGreaterThanOrEqual(3)
+    expect(todas.every((o) => o.insumosRequeridos !== undefined)).toBe(true)
+    expect(movs.some((m) => m.tipo === 'ENTREGA_TALLER')).toBe(true)
+    const stock = stockMateriales(maestros, rollos, movs, todas)
+    expect(stock.some((x) => x.material === 'INSUMO' && x.bajoMinimo)).toBe(true)
+    const negativo = [...saldoRollos(rollos, movs).values()].filter((v) => v < 0)
+    expect(negativo.length).toBe(1)
+    // El ingreso del lote terminado asignó códigos nuevos después del catálogo.
+    const codigos = await repo.listarCodigosBarras()
+    expect(codigos.length).toBeGreaterThan(CODIGOS_CATALOGO.length)
+
     await repo.borrarTodo()
     expect(await repo.listarOrdenesCorte({ incluirAnuladas: true })).toHaveLength(0)
+    expect(await repo.listarRollos()).toHaveLength(0)
+    expect(await repo.listarMovimientosMaterial()).toHaveLength(0)
+    expect(await repo.listarCodigosBarras()).toHaveLength(CODIGOS_CATALOGO.length)
+  })
+
+  it('calcula los insumos de la orden con la ficha técnica (cremallera según talla y tela)', async () => {
+    const repo = new LocalRepo()
+    const azul = await repo.crearOrdenCorte(orden('sat-wa', {
+      curva: { '06': 10, '08': 20, '12': 30 }, telaId: 'tela-velvet-azul',
+    }))
+    const req = Object.fromEntries((azul.insumosRequeridos ?? []).map((x) => [x.insumoId, x]))
+    expect(req['CRE-AZ-12']?.cantidad).toBe(30)
+    expect(req['CRE-AZ-15']?.cantidad).toBe(30)
+    expect(req['CRE-NG-12']).toBeUndefined()
+    expect(req['BOTON']).toMatchObject({ cantidad: 60, seEntregaEn: 'ACABADO' })
+    expect(req['ETQ-TALLA']).toMatchObject({ cantidad: 60, seEntregaEn: 'CONFECCION' })
+    // Si cambia la tela a una negra, cambian las cremalleras.
+    const negra = await repo.actualizarOrdenCorte(azul.id, { telaId: 'tela-magnun-negra-115' })
+    const req2 = Object.fromEntries((negra.insumosRequeridos ?? []).map((x) => [x.insumoId, x.cantidad]))
+    expect(req2['CRE-NG-12']).toBe(30)
+    expect(req2['CRE-AZ-12']).toBeUndefined()
+    // Lo que viene en la entrada se respeta.
+    const fija = await repo.crearOrdenCorte(orden('sat-wa', { insumosRequeridos: [] }))
+    expect(fija.insumosRequeridos).toEqual([])
+  })
+
+  it('guarda insumos con código legible y valida', async () => {
+    const repo = new LocalRepo()
+    const ins = await repo.guardarInsumo({ id: '', nombre: 'Remache cobre', tipo: 'REMACHE', unidad: 'und', costoUnitario: 80, activo: true })
+    expect(ins.id).toBe('REMACHE-COBRE')
+    const otro = await repo.guardarInsumo({ id: '', nombre: 'Remache cobre', tipo: 'REMACHE', unidad: 'und', activo: true })
+    expect(otro.id).toBe('REMACHE-COBRE-2')
+    await expect(repo.guardarInsumo({ id: 'X', nombre: '', tipo: 'BOTON', unidad: 'und', activo: true })).rejects.toBeInstanceOf(RepoError)
+    await expect(repo.guardarInsumo({ id: 'X', nombre: 'Y', tipo: 'BOTON', unidad: 'und', costoUnitario: 1.5, activo: true }))
+      .rejects.toBeInstanceOf(RepoError)
+    const editado = await repo.guardarInsumo({ ...ins, stockMinimo: 50 })
+    expect((await repo.getMaestros()).insumos.find((i) => i.id === 'REMACHE-COBRE')?.stockMinimo).toBe(50)
+    expect(editado.id).toBe('REMACHE-COBRE')
+  })
+
+  it('valida la ficha técnica de la referencia', async () => {
+    const repo = new LocalRepo()
+    const sk = (await repo.getMaestros()).referencias.find((r) => r.cod === 'SK')!
+    await expect(repo.guardarReferencia({ ...sk, ficha: [{ insumoId: 'NO-EXISTE', cantidad: 1 }] })).rejects.toBeInstanceOf(RepoError)
+    await expect(repo.guardarReferencia({ ...sk, ficha: [{ insumoId: 'BOTON', cantidad: 0 }] })).rejects.toBeInstanceOf(RepoError)
+    await expect(repo.guardarReferencia({ ...sk, ficha: [{ insumoId: 'BOTON', cantidad: 1, tallas: ['XL'] }] })).rejects.toBeInstanceOf(RepoError)
+    const ok = await repo.guardarReferencia({ ...sk, ficha: [{ insumoId: 'BOTON', cantidad: 2, tallas: [] }], telaIds: ['tela-oslo'] })
+    expect(ok.ficha).toEqual([{ insumoId: 'BOTON', cantidad: 2 }])
+    expect(ok.telaIds).toEqual(['tela-oslo'])
+  })
+
+  it('registra rollos con código consecutivo y su entrada al kardex', async () => {
+    const repo = new LocalRepo()
+    const rs = await repo.registrarRollos([rollo('tela-oslo', 50, 1.48), rollo('tela-oslo', 45.5, 1.52)])
+    expect(rs.map((r) => r.codigo)).toEqual(['R0001', 'R0002'])
+    const [r3] = await repo.registrarRollos([rollo('tela-london-azul', 40, 1.5)])
+    expect(r3.codigo).toBe('R0003')
+    const movs = await repo.listarMovimientosMaterial({ materialId: 'tela-oslo' })
+    expect(movs.map((m) => [m.tipo, m.cantidad, m.rolloId])).toEqual([['ENTRADA', 50, rs[0].id], ['ENTRADA', 45.5, rs[1].id]])
+    expect(movs[0].documento).toBe('FE-1')
+    expect(await repo.listarRollos({ telaId: 'tela-oslo' })).toHaveLength(2)
+    await expect(repo.registrarRollos([rollo('tela-oslo', 0, 1.5)])).rejects.toBeInstanceOf(RepoError)
+    await expect(repo.registrarRollos([rollo('no-existe', 10, 1.5)])).rejects.toBeInstanceOf(RepoError)
+    await expect(repo.registrarRollos([{ ...rollo('tela-oslo', 10, 1.5), registradoPor: '' }])).rejects.toBeInstanceOf(RepoError)
+  })
+
+  it('registra el consumo de tela por rollos, reemplaza el anterior y permite negativos', async () => {
+    const repo = new LocalRepo()
+    const [a, b] = await repo.registrarRollos([rollo('tela-oslo', 50, 1.48), rollo('tela-oslo', 40, 1.52)])
+    const [otra] = await repo.registrarRollos([rollo('tela-london-azul', 40, 1.5)])
+    const o = await repo.crearOrdenCorte(orden('sat-wa', { telaId: 'tela-oslo' }))
+    let x = await repo.registrarConsumoCorte(o.id, [{ rolloId: a.id, metros: 50 }, { rolloId: b.id, metros: 12.345 }], 'Prueba')
+    expect(x.telaUsada).toBe(62.35)
+    expect(x.consumoTela).toHaveLength(2)
+    expect((await repo.listarMovimientosMaterial({ ordenCorteId: o.id })).map((m) => m.cantidad)).toEqual([-50, -12.35])
+    // Reemplaza: el rollo A se pasa (el proveedor despachó menos) y no falla.
+    x = await repo.registrarConsumoCorte(o.id, [{ rolloId: a.id, metros: 53 }], 'Prueba')
+    expect(x.telaUsada).toBe(53)
+    const movs = await repo.listarMovimientosMaterial({ ordenCorteId: o.id })
+    expect(movs.map((m) => [m.tipo, m.cantidad])).toEqual([['CONSUMO_CORTE', -53]])
+    expect(saldoRollos(await repo.listarRollos(), await repo.listarMovimientosMaterial()).get(a.id)).toBe(-3)
+    // Números de movimiento no se reutilizan.
+    const nums = (await repo.listarMovimientosMaterial()).map((m) => m.numero)
+    expect(new Set(nums).size).toBe(nums.length)
+    expect(Math.max(...nums)).toBe(6)
+    // Validaciones.
+    await expect(repo.registrarConsumoCorte(o.id, [{ rolloId: otra.id, metros: 5 }], 'Prueba')).rejects.toBeInstanceOf(RepoError)
+    await expect(repo.registrarConsumoCorte(o.id, [{ rolloId: a.id, metros: 0 }], 'Prueba')).rejects.toBeInstanceOf(RepoError)
+    await expect(repo.registrarConsumoCorte(o.id, [{ rolloId: a.id, metros: 5 }], '')).rejects.toBeInstanceOf(RepoError)
+    await expect(repo.registrarConsumoCorte(o.id, [{ rolloId: a.id, metros: 5 }, { rolloId: a.id, metros: 2 }], 'Prueba'))
+      .rejects.toBeInstanceOf(RepoError)
+  })
+
+  it('la entrega de insumos con la remisión descuenta del inventario', async () => {
+    const repo = new LocalRepo()
+    await repo.registrarMovimientoMaterial({
+      fecha: hoy(), tipo: 'ENTRADA', material: 'INSUMO', materialId: 'CRE-AZ-12', cantidad: 100, registradoPor: 'Prueba',
+    })
+    const o = await repo.crearOrdenCorte(orden('sat-wa', { telaId: 'tela-velvet-azul' }))
+    const r = await repo.registrarRemision({
+      ordenCorteId: o.id, tipo: 'ENVIO', proceso: 'CONFECCION', terceroId: 'sat-wa', fecha: hoy(),
+      lineas: [{ talla: '06', cantidad: 10 }, { talla: '08', cantidad: 20 }], registradoPor: 'Prueba',
+      insumos: [
+        { insumoId: 'CRE-AZ-12', insumo: 'Cremallera azul 12 cm', cantidad: 30 },
+        { insumoId: 'ETQ-TALLA', insumo: 'Etiqueta de talla', cantidad: 30 },
+        { insumo: 'Hilo (sin inventario)', cantidad: 2 },
+      ],
+    })
+    const movs = (await repo.listarMovimientosMaterial()).filter((m) => m.tipo === 'ENTREGA_TALLER')
+    expect(movs.map((m) => [m.materialId, m.cantidad])).toEqual([['CRE-AZ-12', -30], ['ETQ-TALLA', -30]])
+    expect(movs[0]).toMatchObject({ remisionId: r.id, ordenCorteId: o.id, terceroId: 'sat-wa', material: 'INSUMO' })
+    await expect(repo.registrarMovimientoMaterial({
+      fecha: hoy(), tipo: 'ENTREGA_TALLER', material: 'INSUMO', materialId: 'CRE-AZ-12', cantidad: -1, registradoPor: 'Prueba',
+    })).rejects.toBeInstanceOf(RepoError)
+    await expect(repo.registrarMovimientoMaterial({
+      fecha: hoy(), tipo: 'ENTRADA', material: 'INSUMO', materialId: 'NO-EXISTE', cantidad: 5, registradoPor: 'Prueba',
+    })).rejects.toBeInstanceOf(RepoError)
+  })
+
+  it('precarga el catálogo de códigos de barras y asigna los nuevos en serie', async () => {
+    const repo = new LocalRepo()
+    const cat = await repo.listarCodigosBarras()
+    expect(cat).toHaveLength(CODIGOS_CATALOGO.length)
+    expect(cat.find((c) => c.sku === 'PT-BC-06-NG')?.codigo).toBe('77000000001')
+    const res = await repo.asignarCodigosBarras(['PT-BC-06-NG', 'PT-ZZ-06-NG', 'PT-ZZ-08-NG', 'PT-ZZ-06-NG'])
+    expect(res.map((c) => [c.sku, c.codigo])).toEqual([
+      ['PT-BC-06-NG', '77000000001'], ['PT-ZZ-06-NG', '77000001057'], ['PT-ZZ-08-NG', '77000001058'],
+    ])
+    expect((await repo.asignarCodigosBarras(['PT-ZZ-08-NG']))[0].codigo).toBe('77000001058')
+    expect(await repo.listarCodigosBarras()).toHaveLength(CODIGOS_CATALOGO.length + 2)
   })
 })

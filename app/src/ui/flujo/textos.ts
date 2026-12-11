@@ -1,7 +1,7 @@
 /* Tipos y textos del flujo (sin componentes). */
 import type { ReactNode } from 'react'
 import type {
-  Curva, Maestros, NuevaInspeccion, NuevaRemision, NuevoIngreso, OrdenCorte, Referencia, Talla,
+  CodigoBarras, Curva, IngresoBodega, Maestros, NuevaInspeccion, NuevaRemision, NuevoIngreso, OrdenCorte, Referencia, Talla,
 } from '../../domain/types'
 import { fecha, NOMBRE_PROCESO } from '../format'
 import type { Datos } from '../hooks'
@@ -38,6 +38,9 @@ export interface Resultado {
   movimiento: Movimiento
   titular: string
   numero?: number
+  /** Solo ingreso a bodega: el ingreso guardado y los códigos de barras de sus SKUs. */
+  ingreso?: IngresoBodega
+  codigos?: CodigoBarras[]
 }
 
 /** Agrupa líneas (fila → curva) para mostrar o mandar por WhatsApp. */
@@ -74,7 +77,7 @@ export function textoMovimiento(r: Resultado, ctx: Ctx): { texto: string; telefo
     lineas.push(`Fecha: ${fecha(x.fecha)}`)
     if (x.fechaEstimadaRegreso) lineas.push(`Regreso: *${fecha(x.fechaEstimadaRegreso)}*`)
     lineas.push('', envio ? 'Curva enviada:' : 'Curva recibida (buenas):')
-    const g = agrupar(x.lineas, (l) => clave(l.base, l.tono), (l) => l.talla, (l) => l.cantidad)
+    const g = agrupar(x.lineas, (l) => clave(l.tono), (l) => l.talla, (l) => l.cantidad)
     for (const [k, c] of Object.entries(g)) {
       const tot = Object.values(c).reduce((a, b) => a + b, 0)
       if (tot > 0) lineas.push(`${etiquetaClave(m, k)}: ${curvaTexto(tallas, c)} = ${tot}`)
@@ -83,7 +86,7 @@ export function textoMovimiento(r: Resultado, ctx: Ctx): { texto: string; telefo
     if (!envio) {
       const def = x.lineas.reduce((a, l) => a + (l.defecto ?? 0), 0)
       if (def > 0) {
-        const gd = agrupar(x.lineas, (l) => clave(l.base, l.tono), (l) => l.talla, (l) => l.defecto ?? 0)
+        const gd = agrupar(x.lineas, (l) => clave(l.tono), (l) => l.talla, (l) => l.defecto ?? 0)
         lineas.push('Con defecto:')
         for (const [k, c] of Object.entries(gd)) {
           const tot = Object.values(c).reduce((a, b) => a + b, 0)
@@ -95,9 +98,14 @@ export function textoMovimiento(r: Resultado, ctx: Ctx): { texto: string; telefo
     } else {
       lineas.push(`*Total: ${total} piezas*`)
     }
-    if (x.insumos?.length) {
-      lineas.push('', 'Insumos entregados:')
-      for (const i of x.insumos) if (i.cantidad > 0) lineas.push(`- ${i.insumo}${i.detalle ? ` ${i.detalle}` : ''}: ${i.cantidad}`)
+    const ins = (x.insumos ?? []).filter((i) => i.cantidad > 0)
+    if (ins.length) {
+      lineas.push('', '*Insumos entregados:*')
+      for (const i of ins) {
+        const u = i.insumoId ? m.insumos.find((z) => z.id === i.insumoId)?.unidad : undefined
+        const det = i.detalle && !i.insumo.toLowerCase().includes(i.detalle.toLowerCase()) ? ` ${i.detalle}` : ''
+        lineas.push(`- ${i.insumo}${det}: ${i.cantidad}${u && u !== 'und' ? ` ${u}` : ''}`)
+      }
     }
     if (x.observaciones) lineas.push('', `Obs: ${x.observaciones}`)
     lineas.push('', `Registró: ${x.registradoPor}`)
@@ -125,7 +133,12 @@ export function textoMovimiento(r: Resultado, ctx: Ctx): { texto: string; telefo
       if (tot > 0) lineas.push(`${cal === 'PRIMERA' ? '1ra' : '2da'} ${nombreTono(m, k)}: ${curvaTexto(tallas, c)} = ${tot}`)
     }
   }
-  lineas.push(`*Total: ${x.lineas.reduce((a, l) => a + l.cantidad, 0)} piezas*`, `Registró: ${x.registradoPor}`)
+  lineas.push(`*Total: ${x.lineas.reduce((a, l) => a + l.cantidad, 0)} piezas*`)
+  if (r.codigos?.length) {
+    lineas.push('', 'Códigos de barras:')
+    for (const c of r.codigos) lineas.push(`${c.sku}: ${c.codigo}`)
+  }
+  lineas.push(`Registró: ${x.registradoPor}`)
   return { texto: lineas.join('\n') }
 }
 
@@ -134,4 +147,3 @@ export const MOTIVOS = [
   ['BOTON', 'Botón'], ['CREMALLERA', 'Cremallera'], ['OTRO', 'Otro'],
 ] as const
 
-/** Pantalla de éxito tras guardar. */

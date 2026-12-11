@@ -1,10 +1,9 @@
 import type {
-  Base, COP, Fecha, IngresoBodega, InspeccionCalidad, Maestros, OrdenCorte, Remision,
+  COP, Fecha, IngresoBodega, InspeccionCalidad, Maestros, OrdenCorte, Remision,
 } from './types'
-import { BASES } from './types'
 import {
   calcularBalance, conteoInspecciones, cuentasDeOrden, enPoderCuenta, enRango, fisico, num, partesClave,
-  sumar, totalConteo, totalCurvaPorBase, type Conteo,
+  sumaCurva, sumar, totalConteo, type Conteo,
 } from './motor'
 
 export interface FilaCortesPorSatelite {
@@ -85,7 +84,7 @@ export function cortesPorSatelite(
         nombre: sat.nombre,
         prefijo: sat.prefijo ?? '',
         ordenes: propias.length,
-        unidadesCortadas: propias.reduce((s, d) => s + totalCurvaPorBase(d.orden.curva), 0),
+        unidadesCortadas: propias.reduce((s, d) => s + sumaCurva(d.orden.curva), 0),
         enPoder,
         recibidas,
         faltantes,
@@ -98,15 +97,18 @@ export function cortesPorSatelite(
 }
 
 export interface ReporteTintoreria {
-  /** Tabla 1 — colores primarios (base) enviados a tintorería por referencia. */
-  primarios: { referenciaCod: string; base: Base; unidades: number }[]
+  /**
+   * Tabla 1 — colores primarios enviados a tintorería por referencia: el color de partida lo da la tela de la
+   * orden ('Sin tela' si la orden no tiene tela).
+   */
+  primarios: { referenciaCod: string; telaId?: string; telaNombre: string; unidades: number }[]
   /** Tabla 2 — colores secundarios (tono) por referencia. Solo tonos con cantidad > 0 (lista dinámica). */
   secundarios: { referenciaCod: string; tono: string; enviadas: number; recibidas: number; enPoder: number }[]
   costoEstimado: COP
 }
 
 /**
- * Reporte de tintorería en dos tablas: primarios (base) y secundarios (tono).
+ * Reporte de tintorería en dos tablas: primarios (tela de la orden) y secundarios (tono).
  * - Primarios y `enviadas`: líneas de ENVIOS a tintorería cuya fecha está en el filtro.
  * - `recibidas`: físico (buenas + defecto) de RECIBOS de tintorería cuya fecha está en el filtro.
  * - `enPoder`: lo que la tintorería tiene HOY por referencia y tono (no depende de las fechas).
@@ -122,7 +124,7 @@ export function reporteTintoreria(
   const vigentes = new Map(ordenes.filter((o) => !o.anulada).map((o) => [o.id, o]))
   const deTercero = (id: string) => !filtro?.terceroId || filtro.terceroId === id
 
-  const primarios: Conteo = new Map() // ref|base
+  const primarios: Conteo = new Map() // ref|telaId
   const enviadas: Conteo = new Map() // ref|tono
   const recibidas: Conteo = new Map()
   const enPoder: Conteo = new Map()
@@ -136,7 +138,7 @@ export function reporteTintoreria(
       const tarifa = num(maestros.terceros.find((t) => t.id === r.terceroId)?.tarifas?.TINTORERIA)
       for (const l of r.lineas ?? []) {
         const q = num(l.cantidad)
-        sumar(primarios, `${o.referenciaCod}|${l.base}`, q)
+        sumar(primarios, `${o.referenciaCod}|${o.telaId ?? ''}`, q)
         sumar(enviadas, `${o.referenciaCod}|${l.tono ?? ''}`, q)
         costo += q * tarifa
       }
@@ -153,14 +155,20 @@ export function reporteTintoreria(
     }
   }
 
-  const ordenBase = (b: Base) => BASES.indexOf(b)
-  const filasPrimarios = [...primarios]
+  const filasPrimarios: ReporteTintoreria['primarios'] = [...primarios]
     .filter(([, q]) => q > 0)
     .map(([k, unidades]) => {
-      const [referenciaCod, base] = k.split('|')
-      return { referenciaCod, base: base as Base, unidades }
+      const [referenciaCod, telaId] = k.split('|')
+      if (!telaId) return { referenciaCod, telaNombre: 'Sin tela', unidades }
+      const telaNombre = maestros.telas.find((t) => t.id === telaId)?.nombre ?? telaId
+      return { referenciaCod, telaId, telaNombre, unidades }
     })
-    .sort((a, b) => a.referenciaCod.localeCompare(b.referenciaCod) || ordenBase(a.base) - ordenBase(b.base))
+    .sort(
+      (a, b) =>
+        a.referenciaCod.localeCompare(b.referenciaCod) ||
+        Number(!a.telaId) - Number(!b.telaId) ||
+        a.telaNombre.localeCompare(b.telaNombre),
+    )
 
   const ordenTono = (cod: string) => {
     const i = maestros.tonos.findIndex((t) => t.cod === cod)

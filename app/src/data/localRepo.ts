@@ -1,27 +1,48 @@
 import { balanceLote } from '../domain/balance'
+import { nuevosCodigosBarras, skusDeIngreso } from '../domain/inventario'
 import {
   formatearCodigoSatelite, siguienteConsecutivoSatelite, siguienteNumeroOrden, validarPrefijo,
 } from '../domain/consecutivo'
+import { insumosDeOrden } from '../domain/ficha'
+import { siguienteCodigoRollo, validarMovimientoMaterial } from '../domain/materiales'
 import {
   puedeReasignarSatelite, validarIngreso, validarInspeccion, validarOrdenCorte, validarRemision,
 } from '../domain/validaciones'
-import type {
-  ErrorValidacion, IngresoBodega, InspeccionCalidad, Maestros, NuevaInspeccion, NuevaOrdenCorte, NuevaRemision,
-  NuevoIngreso, OrdenCorte, Referencia, Remision, Tela, Tercero, Tono,
+import {
+  PROCESOS,
+  type CodigoBarras, type ConsumoRollo, type ErrorValidacion, type IngresoBodega, type InspeccionCalidad, type Insumo,
+  type Maestros, type MovimientoMaterial, type NuevaInspeccion, type NuevaOrdenCorte, type NuevaRemision,
+  type NuevoIngreso, type NuevoMovimientoMaterial, type NuevoRollo, type OrdenCorte, type Referencia, type Remision,
+  type RolloTela, type Sku, type Tela, type Tercero, type TipoInsumo, type Tono,
 } from '../domain/types'
+import { CODIGOS_CATALOGO } from './codigosCatalogo'
 import { RepoError, type Repo } from './repo'
 import { datosDeEjemplo, maestrosIniciales } from './seed'
 
-export const CLAVE_LOCAL = 'df-produccion-v1'
+/** v2 (sin bases, con inventario de materiales y códigos de barras). Los datos guardados con la v1 se ignoran. */
+export const CLAVE_LOCAL = 'df-produccion-v2'
 
 interface Estado {
-  version: 1
+  version: 2
   maestros: Maestros
   ordenes: OrdenCorte[]
   remisiones: Remision[]
   inspecciones: InspeccionCalidad[]
   ingresos: IngresoBodega[]
+  rollos: RolloTela[]
+  movimientos: MovimientoMaterial[]
+  /** Último número de movimiento usado (no se reutiliza aunque se reemplacen consumos). */
+  ultimoMovimiento: number
+  codigos: CodigoBarras[]
+  /** false hasta que se cargan los 1056 códigos del catálogo de Kondory (la primera vez que se piden). */
+  catalogoCargado: boolean
 }
+
+const TIPOS_INSUMO: TipoInsumo[] = [
+  'CREMALLERA', 'BOTON', 'REMACHE', 'ETIQUETA_TALLA', 'MARQUILLA', 'INSTRUCCION_LAVADO', 'GARRA', 'CARTON', 'BOLSA', 'HILO', 'OTRO',
+]
+const UNIDADES: Insumo['unidad'][] = ['und', 'm', 'cono', 'kg']
+const r2 = (v: number) => Math.round(v * 100) / 100
 
 const ahora = () => new Date().toISOString()
 /** Hoy en hora de Colombia, 'YYYY-MM-DD'. */
@@ -41,7 +62,16 @@ function comoNueva(o: OrdenCorte): NuevaOrdenCorte {
 }
 
 function estadoInicial(): Estado {
-  return { version: 1, maestros: maestrosIniciales(), ordenes: [], remisiones: [], inspecciones: [], ingresos: [] }
+  return {
+    version: 2, maestros: maestrosIniciales(), ordenes: [], remisiones: [], inspecciones: [], ingresos: [],
+    rollos: [], movimientos: [], ultimoMovimiento: 0, codigos: [], catalogoCargado: false,
+  }
+}
+
+/** Código legible para un insumo nuevo a partir del nombre: 'Cremallera azul 18 cm' → 'CREMALLERA-AZUL-18-CM'. */
+function idDeNombre(nombre: string): string {
+  return nombre.normalize('NFD').replace(/[\u0300-\u036f]/g, '').toUpperCase()
+    .replace(/[^A-Z0-9]+/g, '-').replace(/^-+|-+$/g, '').slice(0, 24) || 'INSUMO'
 }
 
 /**
@@ -61,7 +91,7 @@ export class LocalRepo implements Repo {
     if (raw) {
       try {
         const e = JSON.parse(raw) as Estado
-        if (e && e.version === 1 && e.maestros) return e
+        if (e && e.version === 2 && e.maestros) return e
       } catch {
         /* dato dañado: se vuelve a sembrar abajo */
       }
@@ -74,6 +104,35 @@ export class LocalRepo implements Repo {
   private escribir(e: Estado): void {
     localStorage.setItem(CLAVE_LOCAL, JSON.stringify(e))
     this.avisar()
+  }
+
+  /** La primera vez precarga los códigos del catálogo (sin guardar). Devuelve true si los cargó. */
+  private asegurarCatalogo(e: Estado): boolean {
+    if (e.catalogoCargado) return false
+    const ya = new Set(e.codigos.map((c) => c.sku))
+    const creado = ahora()
+    for (const [sku, codigo] of CODIGOS_CATALOGO) {
+      if (!ya.has(sku)) e.codigos.push({ sku, codigo, creadoEn: creado })
+    }
+    e.catalogoCargado = true
+    return true
+  }
+
+  /** Agrega un movimiento de material con el siguiente número (sin guardar). */
+  private agregarMovimiento(e: Estado, m: NuevoMovimientoMaterial): MovimientoMaterial {
+    e.ultimoMovimiento = Math.max(e.ultimoMovimiento ?? 0, ...e.movimientos.map((x) => x.numero)) + 1
+    const mov: MovimientoMaterial = { ...structuredClone(m), id: uuid(), numero: e.ultimoMovimiento, creadoEn: ahora() }
+    e.movimientos.push(mov)
+    return mov
+  }
+
+  /** Asigna códigos de barras a los SKUs que no tienen (sin guardar). Devuelve el código de cada SKU pedido. */
+  private asignarCodigosEn(e: Estado, skus: Sku[]): CodigoBarras[] {
+    this.asegurarCatalogo(e)
+    const nuevos = nuevosCodigosBarras(skus, e.codigos, ahora())
+    e.codigos.push(...nuevos)
+    const porSku = new Map(e.codigos.map((c) => [c.sku, c]))
+    return [...new Set(skus)].map((s) => porSku.get(s)).filter((c): c is CodigoBarras => !!c)
   }
 
   private avisar(): void {
@@ -158,8 +217,37 @@ export class LocalRepo implements Repo {
     for (const [k, v] of [['precioMayor', r.precioMayor], ['precioDetal', r.precioDetal]] as const) {
       if (!Number.isInteger(v) || v < 0) errores.push({ campo: k, mensaje: 'Los precios van en pesos enteros, 0 o más.' })
     }
+    for (const [k, v, t] of [['consumoTelaM', r.consumoTelaM, 'El consumo de tela'], ['anchoConsumoM', r.anchoConsumoM, 'El ancho del consumo']] as const) {
+      if (v !== undefined && !(Number.isFinite(v) && v > 0)) errores.push({ campo: k, mensaje: `${t} debe ser mayor que 0 (en metros).` })
+    }
+    const telaIds = [...new Set(r.telaIds ?? [])]
+    for (const id of telaIds) {
+      if (!e.maestros.telas.some((t) => t.id === id)) errores.push({ campo: 'telaIds', mensaje: 'Una de las telas sugeridas no existe.' })
+    }
+    const ficha = (r.ficha ?? []).map((l) => ({
+      ...l,
+      tallas: l.tallas?.length ? [...new Set(l.tallas)] : undefined,
+      telaIds: l.telaIds?.length ? [...new Set(l.telaIds)] : undefined,
+    }))
+    ficha.forEach((l, i) => {
+      const ins = e.maestros.insumos.find((x) => x.id === l.insumoId)
+      const nombre = ins?.nombre ?? `Línea ${i + 1}`
+      if (!ins) errores.push({ campo: `ficha[${i}].insumoId`, mensaje: `Ficha, línea ${i + 1}: elige un insumo que exista.` })
+      if (!(Number.isFinite(l.cantidad) && l.cantidad > 0)) {
+        errores.push({ campo: `ficha[${i}].cantidad`, mensaje: `Ficha, ${nombre}: la cantidad por prenda debe ser mayor que 0.` })
+      }
+      const malas = (l.tallas ?? []).filter((t) => !tallas.includes(t))
+      if (malas.length) errores.push({ campo: `ficha[${i}].tallas`, mensaje: `Ficha, ${nombre}: la talla ${malas.join(', ')} no está en la referencia.` })
+      if ((l.telaIds ?? []).some((id) => !e.maestros.telas.some((t) => t.id === id))) {
+        errores.push({ campo: `ficha[${i}].telaIds`, mensaje: `Ficha, ${nombre}: una de las telas no existe.` })
+      }
+    })
     lanzarSiHay(errores)
-    const nueva: Referencia = { ...r, cod, nombre: r.nombre.trim(), tallas }
+    const nueva: Referencia = {
+      ...r, cod, nombre: r.nombre.trim(), tallas,
+      telaIds: telaIds.length ? telaIds : undefined,
+      ficha,
+    }
     const i = e.maestros.referencias.findIndex((x) => x.cod === cod)
     if (i >= 0) e.maestros.referencias[i] = nueva
     else e.maestros.referencias.push(nueva)
@@ -173,12 +261,11 @@ export class LocalRepo implements Repo {
     const errores: ErrorValidacion[] = []
     if (!/^[A-Z0-9]{1,4}$/.test(cod)) errores.push({ campo: 'cod', mensaje: 'El código lleva de 1 a 4 letras o números (ej. NG).' })
     if (!t.nombre?.trim()) errores.push({ campo: 'nombre', mensaje: 'Escribe el nombre del tono.' })
-    if (!t.bases?.length) errores.push({ campo: 'bases', mensaje: 'Marca al menos una base desde la que sale el tono.' })
     if (t.costoEstimado !== undefined && (!Number.isInteger(t.costoEstimado) || t.costoEstimado < 0)) {
       errores.push({ campo: 'costoEstimado', mensaje: 'El costo va en pesos enteros, 0 o más.' })
     }
     lanzarSiHay(errores)
-    const nuevo: Tono = { ...t, cod, nombre: t.nombre.trim() }
+    const nuevo: Tono = { ...t, cod, nombre: t.nombre.trim(), activo: t.activo ?? true }
     const i = e.maestros.tonos.findIndex((x) => x.cod === cod)
     if (i >= 0) e.maestros.tonos[i] = nuevo
     else e.maestros.tonos.push(nuevo)
@@ -190,8 +277,10 @@ export class LocalRepo implements Repo {
     const e = this.leer()
     const errores: ErrorValidacion[] = []
     if (!t.nombre?.trim()) errores.push({ campo: 'nombre', mensaje: 'Escribe el nombre de la tela.' })
-    if (!t.base) errores.push({ campo: 'base', mensaje: 'Elige la base de la tela.' })
     if (t.anchoM !== undefined && !(t.anchoM > 0)) errores.push({ campo: 'anchoM', mensaje: 'El ancho debe ser mayor que 0.' })
+    if (t.stockMinimoM !== undefined && !(Number.isFinite(t.stockMinimoM) && t.stockMinimoM >= 0)) {
+      errores.push({ campo: 'stockMinimoM', mensaje: 'El stock mínimo va en metros, 0 o más.' })
+    }
     if (t.precioMetro !== undefined && (!Number.isInteger(t.precioMetro) || t.precioMetro < 0)) {
       errores.push({ campo: 'precioMetro', mensaje: 'El precio va en pesos enteros, 0 o más.' })
     }
@@ -202,6 +291,43 @@ export class LocalRepo implements Repo {
     else e.maestros.telas.push(nueva)
     this.escribir(e)
     return structuredClone(nueva)
+  }
+
+  async guardarInsumo(ins: Insumo): Promise<Insumo> {
+    const e = this.leer()
+    const errores: ErrorValidacion[] = []
+    const nombre = (ins.nombre ?? '').trim()
+    if (!nombre) errores.push({ campo: 'nombre', mensaje: 'Escribe el nombre del insumo.' })
+    let id = (ins.id ?? '').trim().toUpperCase()
+    if (id && !/^[A-Z0-9][A-Z0-9-]{0,23}$/.test(id)) {
+      errores.push({ campo: 'id', mensaje: 'El código lleva letras, números y guiones, máximo 24 (ej. CRE-AZ-12).' })
+    }
+    if (!id) {
+      const base = idDeNombre(nombre)
+      id = base
+      for (let n = 2; e.maestros.insumos.some((x) => x.id === id); n++) id = `${base}-${n}`
+    }
+    if (!TIPOS_INSUMO.includes(ins.tipo)) errores.push({ campo: 'tipo', mensaje: 'Elige el tipo de insumo.' })
+    if (!UNIDADES.includes(ins.unidad)) errores.push({ campo: 'unidad', mensaje: 'Elige la unidad (und, m, cono o kg).' })
+    if (ins.costoUnitario !== undefined && (!Number.isInteger(ins.costoUnitario) || ins.costoUnitario < 0)) {
+      errores.push({ campo: 'costoUnitario', mensaje: 'El costo va en pesos enteros, 0 o más.' })
+    }
+    if (ins.stockMinimo !== undefined && !(Number.isFinite(ins.stockMinimo) && ins.stockMinimo >= 0)) {
+      errores.push({ campo: 'stockMinimo', mensaje: 'El stock mínimo debe ser 0 o más.' })
+    }
+    if (ins.largoCm !== undefined && !(Number.isFinite(ins.largoCm) && ins.largoCm > 0)) {
+      errores.push({ campo: 'largoCm', mensaje: 'El largo debe ser mayor que 0 (en cm).' })
+    }
+    if (ins.seEntregaEn !== undefined && !PROCESOS.includes(ins.seEntregaEn)) {
+      errores.push({ campo: 'seEntregaEn', mensaje: 'Elige a qué proceso se entrega el insumo.' })
+    }
+    lanzarSiHay(errores)
+    const nuevo: Insumo = { ...ins, id, nombre }
+    const i = e.maestros.insumos.findIndex((x) => x.id === id)
+    if (i >= 0) e.maestros.insumos[i] = nuevo
+    else e.maestros.insumos.push(nuevo)
+    this.escribir(e)
+    return structuredClone(nuevo)
   }
 
   // ---------- órdenes de corte ----------
@@ -217,8 +343,12 @@ export class LocalRepo implements Repo {
     if (e.ordenes.some((o) => o.codigoSatelite === codigo)) {
       throw err('codigoSatelite', `El código ${codigo} ya existe. Revisa el prefijo del satélite.`)
     }
+    const ref = e.maestros.referencias.find((r) => r.cod === input.referenciaCod)
     const orden: OrdenCorte = {
       ...structuredClone(input),
+      insumosRequeridos: input.insumosRequeridos
+        ? structuredClone(input.insumosRequeridos)
+        : ref ? insumosDeOrden(ref, input.curva, input.telaId, e.maestros) : [],
       id: uuid(),
       numero: siguienteNumeroOrden(e.ordenes),
       consecutivoSatelite: consecutivo,
@@ -257,11 +387,68 @@ export class LocalRepo implements Repo {
       if (quitados.length) throw err('ruta', `No puedes quitar de la ruta un proceso que ya tiene movimientos (${quitados.join(', ')}).`)
     }
     lanzarSiHay(validarOrdenCorte(comoNueva(nueva), e.maestros))
+    if ('telaId' in limpio && limpio.telaId !== o.telaId) {
+      // Con otra tela cambian los insumos (ej. cremallera azul ↔ negra).
+      const ref = e.maestros.referencias.find((r) => r.cod === nueva.referenciaCod)
+      if (ref) nueva.insumosRequeridos = insumosDeOrden(ref, nueva.curva, nueva.telaId, e.maestros)
+    }
     const i = e.ordenes.findIndex((x) => x.id === id)
     e.ordenes[i] = nueva
     this.refrescarEstado(e, nueva)
     this.escribir(e)
     return structuredClone(nueva)
+  }
+
+  async registrarConsumoCorte(ordenCorteId: string, consumos: ConsumoRollo[], por: string): Promise<OrdenCorte> {
+    const e = this.leer()
+    const o = this.ordenViva(e, ordenCorteId)
+    const errores: ErrorValidacion[] = []
+    if (!por?.trim()) errores.push({ campo: 'por', mensaje: 'Escribe quién registra la tela usada.' })
+    const vistos = new Set<string>()
+    const telas = new Set<string>()
+    consumos.forEach((c, i) => {
+      const rollo = e.rollos.find((r) => r.id === c.rolloId)
+      if (!rollo) { errores.push({ campo: `consumos[${i}].rolloId`, mensaje: 'Uno de los rollos no existe.' }); return }
+      if (vistos.has(rollo.id)) errores.push({ campo: `consumos[${i}].rolloId`, mensaje: `El rollo ${rollo.codigo} está repetido.` })
+      vistos.add(rollo.id)
+      telas.add(rollo.telaId)
+      if (!(Number.isFinite(c.metros) && c.metros > 0)) {
+        errores.push({ campo: `consumos[${i}].metros`, mensaje: `Rollo ${rollo.codigo}: los metros deben ser mayores que 0.` })
+      }
+      if (o.telaId && rollo.telaId !== o.telaId) {
+        const t = e.maestros.telas.find((x) => x.id === o.telaId)?.nombre ?? 'la de la orden'
+        errores.push({ campo: `consumos[${i}].rolloId`, mensaje: `El rollo ${rollo.codigo} no es de la tela de la orden (${t}).` })
+      }
+    })
+    if (!o.telaId && telas.size > 1) errores.push({ campo: 'consumos', mensaje: 'Los rollos deben ser todos de la misma tela.' })
+    lanzarSiHay(errores)
+
+    // Reemplaza los consumos anteriores de esta orden.
+    e.movimientos = e.movimientos.filter((m) => !(m.tipo === 'CONSUMO_CORTE' && m.ordenCorteId === o.id))
+    const limpios = consumos.map((c) => ({ rolloId: c.rolloId, metros: r2(c.metros) }))
+    for (const c of limpios) {
+      const rollo = e.rollos.find((r) => r.id === c.rolloId)!
+      const tela = e.maestros.telas.find((t) => t.id === rollo.telaId)
+      this.agregarMovimiento(e, {
+        fecha: o.fechaCorte ?? o.fecha, tipo: 'CONSUMO_CORTE', material: 'TELA', materialId: rollo.telaId,
+        rolloId: rollo.id, cantidad: -c.metros, costoUnitario: rollo.costoMetro ?? tela?.precioMetro,
+        ordenCorteId: o.id, documento: o.codigoSatelite, registradoPor: por.trim(),
+      })
+    }
+    if (limpios.length) {
+      o.consumoTela = limpios
+      o.telaUsada = r2(limpios.reduce((a, c) => a + c.metros, 0))
+      o.unidadTela = 'm'
+      if (!o.telaId) {
+        o.telaId = e.rollos.find((r) => r.id === limpios[0].rolloId)!.telaId
+        const ref = e.maestros.referencias.find((r) => r.cod === o.referenciaCod)
+        if (ref) o.insumosRequeridos = insumosDeOrden(ref, o.curva, o.telaId, e.maestros)
+      }
+    } else {
+      delete o.consumoTela
+    }
+    this.escribir(e)
+    return structuredClone(o)
   }
 
   async anularOrdenCorte(id: string, motivo: string, por: string): Promise<OrdenCorte> {
@@ -335,9 +522,20 @@ export class LocalRepo implements Repo {
     if (!input.registradoPor?.trim()) throw err('registradoPor', 'Escribe quién registra.')
     const m = this.movimientosDe(e, o.id)
     lanzarSiHay(validarRemision(input, o, m.remisiones, e.maestros))
+    const conId = input.tipo === 'ENVIO' ? (input.insumos ?? []).filter((x) => x.insumoId && x.cantidad > 0) : []
+    lanzarSiHay(conId.filter((x) => !e.maestros.insumos.some((i) => i.id === x.insumoId))
+      .map((x) => ({ campo: 'insumos', mensaje: `El insumo ${x.insumo} no existe en el inventario.` })))
     const numero = e.remisiones.reduce((mx, r) => Math.max(mx, r.numero), 0) + 1
     const r: Remision = { ...structuredClone(input), id: uuid(), numero, creadoEn: ahora() }
     e.remisiones.push(r)
+    for (const x of conId) {
+      const ins = e.maestros.insumos.find((i) => i.id === x.insumoId)
+      this.agregarMovimiento(e, {
+        fecha: r.fecha, tipo: 'ENTREGA_TALLER', material: 'INSUMO', materialId: x.insumoId!, cantidad: -x.cantidad,
+        costoUnitario: ins?.costoUnitario, ordenCorteId: o.id, remisionId: r.id, terceroId: r.terceroId,
+        documento: `Remisión ${numero}`, registradoPor: r.registradoPor,
+      })
+    }
     this.refrescarEstado(e, o)
     this.escribir(e)
     return structuredClone(r)
@@ -383,6 +581,7 @@ export class LocalRepo implements Repo {
     lanzarSiHay(validarIngreso(input, o, m.inspecciones, m.ingresos))
     const x: IngresoBodega = { ...structuredClone(input), id: uuid(), creadoEn: ahora() }
     e.ingresos.push(x)
+    this.asignarCodigosEn(e, skusDeIngreso(x, o, e.maestros))
     this.refrescarEstado(e, o)
     this.escribir(e)
     return structuredClone(x)
@@ -395,6 +594,94 @@ export class LocalRepo implements Repo {
         .filter((i) => !f.ordenCorteId || i.ordenCorteId === f.ordenCorteId)
         .sort((a, b) => a.fecha.localeCompare(b.fecha) || a.creadoEn.localeCompare(b.creadoEn)),
     )
+  }
+
+  // ---------- inventario de telas e insumos ----------
+
+  async registrarRollos(rollos: NuevoRollo[]): Promise<RolloTela[]> {
+    const e = this.leer()
+    const errores: ErrorValidacion[] = []
+    if (!rollos.length) errores.push({ campo: 'rollos', mensaje: 'Agrega al menos un rollo.' })
+    rollos.forEach((r, i) => {
+      const n = rollos.length > 1 ? `Rollo ${i + 1}: ` : ''
+      const tela = e.maestros.telas.find((t) => t.id === r.telaId)
+      if (!tela) errores.push({ campo: `rollos[${i}].telaId`, mensaje: `${n}elige una tela que exista.` })
+      if (!/^\d{4}-\d{2}-\d{2}$/.test(r.fechaEntrada ?? '')) errores.push({ campo: `rollos[${i}].fechaEntrada`, mensaje: `${n}la fecha de entrada no es válida.` })
+      if (!(Number.isFinite(r.metros) && r.metros > 0)) errores.push({ campo: `rollos[${i}].metros`, mensaje: `${n}los metros deben ser mayores que 0.` })
+      if (!(Number.isFinite(r.anchoM) && r.anchoM > 0.5 && r.anchoM < 3.5)) {
+        errores.push({ campo: `rollos[${i}].anchoM`, mensaje: `${n}el ancho medido va en metros (ej. 1,48).` })
+      }
+      if (r.costoMetro !== undefined && (!Number.isInteger(r.costoMetro) || r.costoMetro < 0)) {
+        errores.push({ campo: `rollos[${i}].costoMetro`, mensaje: `${n}el costo por metro va en pesos enteros, 0 o más.` })
+      }
+      if (!r.registradoPor?.trim()) errores.push({ campo: `rollos[${i}].registradoPor`, mensaje: 'Escribe quién registra la entrada.' })
+    })
+    lanzarSiHay(errores.filter((x, i) => errores.findIndex((y) => y.mensaje === x.mensaje) === i))
+    const creados: RolloTela[] = []
+    for (const r of rollos) {
+      const tela = e.maestros.telas.find((t) => t.id === r.telaId)
+      const rollo: RolloTela = {
+        ...structuredClone(r), metros: r2(r.metros), anchoM: r2(r.anchoM),
+        id: uuid(), codigo: siguienteCodigoRollo(e.rollos), creadoEn: ahora(),
+      }
+      e.rollos.push(rollo)
+      creados.push(rollo)
+      this.agregarMovimiento(e, {
+        fecha: rollo.fechaEntrada, tipo: 'ENTRADA', material: 'TELA', materialId: rollo.telaId, rolloId: rollo.id,
+        cantidad: rollo.metros, costoUnitario: rollo.costoMetro ?? tela?.precioMetro, documento: rollo.factura,
+        observaciones: rollo.partida ? `Partida ${rollo.partida}` : undefined, registradoPor: rollo.registradoPor,
+      })
+    }
+    this.escribir(e)
+    return structuredClone(creados)
+  }
+
+  async listarRollos(filtro?: { telaId?: string }): Promise<RolloTela[]> {
+    const f = filtro ?? {}
+    return structuredClone(
+      this.leer().rollos
+        .filter((r) => !f.telaId || r.telaId === f.telaId)
+        .sort((a, b) => a.codigo.length - b.codigo.length || a.codigo.localeCompare(b.codigo)),
+    )
+  }
+
+  async registrarMovimientoMaterial(input: NuevoMovimientoMaterial): Promise<MovimientoMaterial> {
+    const e = this.leer()
+    if (input.tipo === 'CONSUMO_CORTE' || input.tipo === 'ENTREGA_TALLER') {
+      throw err('tipo', 'Los consumos de corte y las entregas a taller los registra el sistema desde la orden y la remisión.')
+    }
+    if (!input.registradoPor?.trim()) throw err('registradoPor', 'Escribe quién registra.')
+    lanzarSiHay(validarMovimientoMaterial(input, e.maestros, e.rollos))
+    const mov = this.agregarMovimiento(e, input)
+    this.escribir(e)
+    return structuredClone(mov)
+  }
+
+  async listarMovimientosMaterial(filtro?: { materialId?: string; ordenCorteId?: string }): Promise<MovimientoMaterial[]> {
+    const f = filtro ?? {}
+    return structuredClone(
+      this.leer().movimientos
+        .filter((m) => !f.materialId || m.materialId === f.materialId)
+        .filter((m) => !f.ordenCorteId || m.ordenCorteId === f.ordenCorteId)
+        .sort((a, b) => a.numero - b.numero),
+    )
+  }
+
+  // ---------- códigos de barras ----------
+
+  async listarCodigosBarras(): Promise<CodigoBarras[]> {
+    const e = this.leer()
+    // Guarda sin avisar: precargar el catálogo no cambia nada que se vea (y evita recargas en cadena).
+    if (this.asegurarCatalogo(e)) localStorage.setItem(CLAVE_LOCAL, JSON.stringify(e))
+    return structuredClone(e.codigos)
+  }
+
+  async asignarCodigosBarras(skus: Sku[]): Promise<CodigoBarras[]> {
+    const e = this.leer()
+    const antes = e.codigos.length
+    const res = this.asignarCodigosEn(e, skus)
+    if (e.codigos.length !== antes) this.escribir(e)
+    return structuredClone(res)
   }
 
   // ---------- avisos ----------
@@ -430,7 +717,10 @@ export class LocalRepo implements Repo {
     return avisos
   }
 
-  /** Borra órdenes, movimientos y cambios a maestros. Vuelve a los maestros iniciales. */
+  /**
+   * Borra órdenes, movimientos, rollos, kardex de materiales, códigos asignados y cambios a maestros.
+   * Vuelve a los maestros iniciales (los códigos del catálogo se vuelven a precargar).
+   */
   async borrarTodo(): Promise<void> {
     localStorage.setItem(CLAVE_LOCAL, JSON.stringify(estadoInicial()))
     this.avisar()

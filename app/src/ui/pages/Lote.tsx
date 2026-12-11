@@ -4,9 +4,11 @@ import CurvaGrid from '../components/CurvaGrid'
 import { RepoError } from '../../data/repo'
 import { formatearCodigoSatelite, siguienteConsecutivoSatelite } from '../../domain/consecutivo'
 import { puedeReasignarSatelite } from '../../domain/validaciones'
-import type { AvanceProceso, Base, BalanceLote, OrdenCorte, Proceso, Talla } from '../../domain/types'
-import { fecha, hoy, NOMBRE_BASE, NOMBRE_PROCESO, num } from '../format'
+import type { AvanceProceso, BalanceLote, OrdenCorte, Proceso, Talla } from '../../domain/types'
+import { fecha, hoy, NOMBRE_PROCESO, num } from '../format'
 import { useDatos, useUsuario, type Datos } from '../hooks'
+import ConsumoTela from '../cortes/ConsumoTela'
+import { insumosDelLote } from '../flujo/envio'
 import { agrupar, MOTIVOS, nombreBodega } from '../flujo/textos'
 import {
   balanceSeguro, CHIP_ESTADO, clave, curvaTexto, estadoLote, etiquetaClave, linkWhatsApp, NOMBRE_ESTADO,
@@ -43,7 +45,6 @@ function DetalleLote({ datos, orden }: { datos: Datos; orden: OrdenCorte }) {
   const estado = orden.anulada ? 'ANULADO' : balance.estado
   const anulada = !!orden.anulada
   const reemplazo = orden.anulada?.reemplazadaPorId ? datos.ordenes.find((o) => o.id === orden.anulada?.reemplazadaPorId) : undefined
-  const bases = (Object.keys(orden.curva) as Base[]).filter((b) => sumaCurva(orden.curva[b]) > 0)
 
   return (
     <section className="page">
@@ -94,12 +95,17 @@ function DetalleLote({ datos, orden }: { datos: Datos; orden: OrdenCorte }) {
 
       <div className="panel">
         <h2 style={{ marginTop: 0 }}>Curva cortada</h2>
-        <CurvaGrid
-          tallas={tallas}
-          filas={bases.map((b) => ({ key: b, label: NOMBRE_BASE[b] }))}
-          valores={Object.fromEntries(bases.map((b) => [b, orden.curva[b] ?? {}]))}
-          soloLectura
-        />
+        <CurvaGrid tallas={tallas} filas={[{ key: 'c', label: 'Cortado' }]} valores={{ c: orden.curva ?? {} }} soloLectura />
+      </div>
+
+      <div className="panel">
+        <h2 style={{ marginTop: 0 }}>Tela usada</h2>
+        <ConsumoTela orden={orden} datos={datos} />
+      </div>
+
+      <div className="panel">
+        <h2 style={{ marginTop: 0 }}>Insumos</h2>
+        <InsumosLote datos={datos} orden={orden} />
       </div>
 
       <Acciones datos={datos} orden={orden} balance={balance} est={est} tallas={tallas} />
@@ -134,7 +140,7 @@ function Boton(props: { to: string; activo: boolean; children: ReactNode; princi
 function LineaTiempo(props: { orden: OrdenCorte; datos: Datos; balance: BalanceLote; est: EstadoLote; anulada: boolean }) {
   const { orden, datos, balance, est, anulada } = props
   const m = datos.maestros
-  const base = `/lotes/${orden.id}/registrar`
+  const urlBase = `/lotes/${orden.id}/registrar`
   const pendIngreso = sumaMapa(est.pendienteIngreso.PRIMERA) + sumaMapa(est.pendienteIngreso.SEGUNDA)
   const planeado = (p: Proceso) =>
     p === 'CONFECCION' ? orden.sateliteId : orden.tercerosPlaneados?.[p] ?? (p === 'GARRA' ? orden.sateliteId : undefined)
@@ -171,10 +177,10 @@ function LineaTiempo(props: { orden: OrdenCorte; datos: Datos; balance: BalanceL
         </div>
         {!anulada && (
           <div className={s.acciones}>
-            <Boton to={`${base}/envio-${p}`} activo={a.disponibleParaEnviar > 0} principal={a.disponibleParaEnviar > 0 && a.enPoder === 0}>
+            <Boton to={`${urlBase}/envio-${p}`} activo={a.disponibleParaEnviar > 0} principal={a.disponibleParaEnviar > 0 && a.enPoder === 0}>
               {verboEnvio(p)}
             </Boton>
-            <Boton to={`${base}/recibo-${p}`} activo={a.enPoder > 0} principal={a.enPoder > 0}>{verboRecibo(p)}</Boton>
+            <Boton to={`${urlBase}/recibo-${p}`} activo={a.enPoder > 0} principal={a.enPoder > 0}>{verboRecibo(p)}</Boton>
           </div>
         )}
       </Paso>
@@ -196,7 +202,7 @@ function LineaTiempo(props: { orden: OrdenCorte; datos: Datos; balance: BalanceL
         </div>
         {!anulada && (
           <div className={s.acciones}>
-            <Boton to={`${base}/calidad`} activo={balance.pendienteCalidad > 0} principal>Revisar calidad</Boton>
+            <Boton to={`${urlBase}/calidad`} activo={balance.pendienteCalidad > 0} principal>Revisar calidad</Boton>
           </div>
         )}
       </Paso>
@@ -210,11 +216,65 @@ function LineaTiempo(props: { orden: OrdenCorte; datos: Datos; balance: BalanceL
         </div>
         {!anulada && (
           <div className={s.acciones}>
-            <Boton to={`${base}/ingreso`} activo={pendIngreso > 0} principal>Ingresar a bodega</Boton>
+            <Boton to={`${urlBase}/ingreso`} activo={pendIngreso > 0} principal>Ingresar a bodega</Boton>
           </div>
         )}
       </Paso>
     </ol>
+  )
+}
+
+// ---------- Insumos ----------
+
+const NOMBRE_ENTREGA: Record<string, string> = { CONFECCION: 'Con el corte', GARRA: 'Con la garra', ACABADO: 'En acabados', TINTORERIA: 'Tintorería' }
+
+function InsumosLote({ datos, orden }: { datos: Datos; orden: OrdenCorte }) {
+  const { filas, manuales } = insumosDelLote(orden, datos.remisiones, datos.maestros)
+  if (filas.length === 0 && manuales.length === 0) {
+    return <p className="muted" style={{ margin: 0 }}>
+      {orden.insumosRequeridos ? 'La ficha técnica no pide insumos para esta orden.' : 'Esta orden no tiene ficha técnica y aún no se han entregado insumos.'}
+    </p>
+  }
+  const pendientes = filas.filter((f) => f.pendiente > 0)
+  const u = (x: string) => (x === 'und' ? '' : ` ${x}`)
+  return (
+    <>
+      {filas.length > 0 && (
+        <div className="scroll">
+          <table>
+            <thead>
+              <tr><th>Insumo</th><th>Se entrega</th><th className="n">Requerido</th><th className="n">Entregado</th><th className="n">Pendiente</th></tr>
+            </thead>
+            <tbody>
+              {filas.map((f) => (
+                <tr key={f.insumoId}>
+                  <td>{f.nombre}</td>
+                  <td className="muted">{f.seEntregaEn ? NOMBRE_ENTREGA[f.seEntregaEn] : 'Fuera de ficha'}</td>
+                  <td className="n">{num(f.requerido)}{u(f.unidad)}</td>
+                  <td className="n">{num(f.entregado)}{u(f.unidad)}</td>
+                  <td className="n" style={f.pendiente > 0 ? { color: 'var(--copper)', fontWeight: 800 } : { color: 'var(--ok)' }}>
+                    {f.pendiente > 0 ? `${num(f.pendiente)}${u(f.unidad)}` : '✓'}
+                  </td>
+                </tr>
+              ))}
+            </tbody>
+          </table>
+        </div>
+      )}
+      {filas.length > 0 && (
+        <p style={{ margin: '8px 0 0' }} className={pendientes.length ? undefined : 'muted'}>
+          {pendientes.length
+            ? <>Faltan por entregar <b>{pendientes.length}</b> insumo{pendientes.length === 1 ? '' : 's'}: se proponen solos en el próximo envío.</>
+            : 'Todos los insumos de la ficha ya se entregaron.'}
+        </p>
+      )}
+      {manuales.length > 0 && (
+        <p style={{ margin: '8px 0 0' }}>
+          <span className="muted">Entregados a mano (sin inventario): </span>
+          {manuales.map((i) => `${i.insumo}${i.detalle ? ' ' + i.detalle : ''} ${num(i.cantidad)}`).join(' · ')}
+        </p>
+      )}
+    </>
   )
 }
 
@@ -229,10 +289,7 @@ function textoLote(datos: Datos, orden: OrdenCorte, balance: BalanceLote, tallas
     `Corte: ${fecha(orden.fechaCorte ?? orden.fecha)} · *${balance.cortado} piezas*`,
     `Estado: ${NOMBRE_ESTADO[orden.anulada ? 'ANULADO' : balance.estado] ?? balance.estado}`,
   ]
-  for (const b of Object.keys(orden.curva) as Base[]) {
-    const c = orden.curva[b] ?? {}
-    if (sumaCurva(c) > 0) l.push(`${NOMBRE_BASE[b]}: ${curvaTexto(tallas, c)} = ${sumaCurva(c)}`)
-  }
+  if (sumaCurva(orden.curva) > 0) l.push(`Curva: ${curvaTexto(tallas, orden.curva)} = ${sumaCurva(orden.curva)}`)
   l.push('')
   for (const a of balance.procesos) {
     if (a.enviado === 0 && a.disponibleParaEnviar === 0) continue
@@ -266,6 +323,9 @@ function Acciones(props: { datos: Datos; orden: OrdenCorte; balance: BalanceLote
           Compartir por WhatsApp
         </a>
         <Link className="btn" to={`/cortes/${orden.id}/imprimir`}>Imprimir orden</Link>
+        {datos.ingresos.some((g) => g.ordenCorteId === orden.id) && (
+          <Link className="btn" to={`/etiquetas?lote=${encodeURIComponent(orden.id)}`}>Etiquetas del lote</Link>
+        )}
         {!orden.anulada && puedeCambiar && (
           <button className="btn" onClick={() => setAbierto(abierto === 'satelite' ? 'ninguno' : 'satelite')}>Cambiar satélite</button>
         )}
@@ -423,8 +483,8 @@ function Historial(props: { datos: Datos; orden: OrdenCorte; tallas: Talla[] }) 
   for (const r of datos.remisiones.filter((x) => x.ordenCorteId === orden.id)) {
     const buenas = r.lineas.reduce((a, l) => a + l.cantidad, 0)
     const def = r.lineas.reduce((a, l) => a + (l.defecto ?? 0), 0)
-    const valores = agrupar(r.lineas, (l) => clave(l.base, l.tono), (l) => l.talla, (l) => l.cantidad)
-    const valoresDef = agrupar(r.lineas.filter((l) => l.defecto), (l) => clave(l.base, l.tono), (l) => l.talla, (l) => l.defecto ?? 0)
+    const valores = agrupar(r.lineas, (l) => clave(l.tono), (l) => l.talla, (l) => l.cantidad)
+    const valoresDef = agrupar(r.lineas.filter((l) => l.defecto), (l) => clave(l.tono), (l) => l.talla, (l) => l.defecto ?? 0)
     const envio = r.tipo === 'ENVIO'
     items.push({
       cuando: r.creadoEn || r.fecha, key: `r${r.id}`,
@@ -520,7 +580,7 @@ function Historial(props: { datos: Datos; orden: OrdenCorte; tallas: Talla[] }) 
     nodo: (
       <div className={s.cifras} style={{ margin: 0 }}>
         <span className="chip">Corte</span>
-        <span>Orden creada · <b>{num(Object.values(orden.curva).reduce((a, c) => a + sumaCurva(c), 0))}</b> piezas</span>
+        <span>Orden creada · <b>{num(sumaCurva(orden.curva))}</b> piezas</span>
         <span className="muted">{fecha(orden.fecha)} · {orden.creadoPor}</span>
       </div>
     ),

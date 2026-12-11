@@ -1,10 +1,10 @@
 import type {
   ErrorValidacion, InspeccionCalidad, Maestros, NuevaInspeccion, NuevaOrdenCorte, NuevaRemision,
-  NuevoIngreso, OrdenCorte, Remision, IngresoBodega, Base, Proceso,
+  NuevoIngreso, OrdenCorte, Remision, IngresoBodega, Proceso,
 } from './types'
-import { BASES, PROCESOS, TERCERO_DE_PROCESO } from './types'
+import { PROCESOS, TERCERO_DE_PROCESO } from './types'
 import {
-  NOMBRE_BASE, NOMBRE_PROCESO, NOMBRE_TIPO_TERCERO, claveCalidad, claveLinea, conteoIngresos,
+  NOMBRE_PROCESO, NOMBRE_TIPO_TERCERO, claveCalidad, claveLinea, conteoIngresos,
   conteoInspecciones, cuentasDeOrden, disponiblePara, enPoderCuenta, esEnteroNoNegativo, esFecha,
   etiquetaClave, exigeTono, granularidadCuenta, granularidadDisponible, llegadoACalidad, nombreTono, num,
   partesClaveCalidad, plural, sumar, type Conteo,
@@ -59,40 +59,40 @@ export function validarOrdenCorte(input: NuevaOrdenCorte, maestros: Maestros): E
   else if (!ref) err('referenciaCod', `La referencia ${input.referenciaCod} no existe en el catálogo.`)
   else if (!ref.activo) err('referenciaCod', `La referencia ${ref.nombre} (${ref.cod}) está inactiva: no se puede cortar.`)
 
-  // Curva
+  // Curva (por talla)
   let total = 0
-  const curva = input.curva ?? {}
-  for (const [base, porTalla] of Object.entries(curva)) {
-    if (!BASES.includes(base as Base)) {
-      err(`curva.${base}`, `La base "${base}" no existe. El jean se corta solo en Índigo, Negro o APT.`)
+  const curva = input.curva && typeof input.curva === 'object' ? input.curva : {}
+  for (const [talla, q] of Object.entries(curva)) {
+    if (!esEnteroNoNegativo(q)) {
+      err(`curva.${talla}`, `Talla ${talla}: la cantidad debe ser un número entero de 0 o más.`)
       continue
     }
-    const nb = NOMBRE_BASE[base as Base]
-    for (const [talla, q] of Object.entries(porTalla ?? {})) {
-      if (!esEnteroNoNegativo(q)) {
-        err(`curva.${base}.${talla}`, `Talla ${talla} ${nb}: la cantidad debe ser un número entero de 0 o más.`)
-        continue
-      }
-      if (q > 0 && ref && !ref.tallas.includes(talla)) {
-        err(`curva.${base}.${talla}`, `La talla ${talla} no existe en ${ref.nombre} (tallas: ${ref.tallas.join(', ')}).`)
-      }
-      total += q
+    if (q > 0 && ref && !ref.tallas.includes(talla)) {
+      err(`curva.${talla}`, `La talla ${talla} no existe en ${ref.nombre} (tallas: ${ref.tallas.join(', ')}).`)
     }
+    total += q
   }
   if (total === 0) err('curva', 'La orden no tiene prendas: escribe al menos una cantidad mayor que 0 en la curva.')
 
-  // Tela
+  // Tela (opcional; si viene debe existir)
   if (input.unidadTela !== 'm' && input.unidadTela !== 'kg') err('unidadTela', 'La tela usada se anota en metros (m) o kilos (kg).')
-  for (const [base, v] of Object.entries(input.telaUsada ?? {})) {
-    if (!BASES.includes(base as Base)) err(`telaUsada.${base}`, `La base "${base}" no existe.`)
-    else if (typeof v !== 'number' || !Number.isFinite(v) || v < 0) {
-      err(`telaUsada.${base}`, `Tela usada en ${NOMBRE_BASE[base as Base]}: debe ser un número de 0 o más.`)
-    }
+  if (input.telaUsada !== undefined && input.telaUsada !== null) {
+    const v = input.telaUsada
+    if (typeof v !== 'number' || !Number.isFinite(v) || v < 0) err('telaUsada', 'Tela usada: debe ser un número de 0 o más.')
   }
   if (input.telaId) {
     const tela = maestros.telas.find((t) => t.id === input.telaId)
     if (!tela) err('telaId', 'La tela elegida no existe en los maestros.')
     else if (!tela.activo) err('telaId', `La tela ${tela.nombre} está inactiva.`)
+  }
+  ;(input.consumoTela ?? []).forEach((c, i) => {
+    if (!c || !c.rolloId) err(`consumoTela[${i}].rolloId`, 'Elige el rollo del que salió la tela.')
+    if (!c || typeof c.metros !== 'number' || !Number.isFinite(c.metros) || c.metros <= 0) {
+      err(`consumoTela[${i}].metros`, 'Los metros sacados de cada rollo deben ser un número mayor que 0.')
+    }
+  })
+  if ((input.consumoTela ?? []).length > 0 && !input.telaId) {
+    err('telaId', 'Si descuentas tela de rollos, elige también la tela de la orden.')
   }
 
   // Ruta
@@ -128,10 +128,11 @@ export function validarOrdenCorte(input: NuevaOrdenCorte, maestros: Maestros): E
 /**
  * Reglas de una remisión contra el estado actual del lote:
  * - el proceso está en la ruta del lote y el tercero es del tipo correcto;
- * - ENVIO: no se manda más de lo disponible (por talla y base/tono) que salió del paso anterior;
- *   para CONFECCION el disponible es lo cortado;
- * - ENVIO a TINTORERIA: cada línea trae tono y el tono es compatible con la base;
- * - RECIBO: no se recibe más de lo que ese tercero tiene en su poder (por talla y base/tono);
+ * - ENVIO: no se manda más de lo disponible (por talla, y por talla + tono después de tintorería)
+ *   que salió del paso anterior; para CONFECCION el disponible es lo cortado;
+ * - desde el ENVIO a TINTORERIA cada línea trae tono; el tono debe existir y, al enviar a tintorería,
+ *   estar activo (cualquier tono activo sale de cualquier tela);
+ * - RECIBO: no se recibe más de lo que ese tercero tiene en su poder (por talla, o talla + tono);
  * - cantidades enteras ≥ 0 y al menos una línea > 0.
  */
 export function validarRemision(
@@ -193,12 +194,7 @@ export function validarRemision(
   lineas.forEach((l, i) => {
     const campo = `lineas[${i}]`
     let ok = true
-    const baseOk = BASES.includes(l.base)
-    const etq = baseOk ? `Talla ${l.talla} ${NOMBRE_BASE[l.base]}${l.tono ? ` ${nombreTono(l.tono, maestros.tonos)}` : ''}` : `Talla ${l.talla}`
-    if (!baseOk) {
-      ok = false
-      err(`${campo}.base`, `${etq}: la base "${l.base}" no existe (Índigo, Negro o APT).`)
-    }
+    const etq = `Talla ${l.talla}${l.tono ? ` ${nombreTono(l.tono, maestros.tonos)}` : ''}`
     if (!esEnteroNoNegativo(l.cantidad)) {
       ok = false
       err(`${campo}.cantidad`, `${etq}: la cantidad debe ser un número entero de 0 o más.`)
@@ -221,18 +217,14 @@ export function validarRemision(
       ok = false
       err(`${campo}.tono`, `${etq}: falta el tono. Desde el envío a tintorería cada línea lleva su tono.`)
     }
-    if (l.tono && baseOk) {
+    if (l.tono) {
       const tono = maestros.tonos.find((t) => t.cod === l.tono)
       if (!tono) {
         ok = false
-        err(`${campo}.tono`, `${etq}: el tono "${l.tono}" no existe en los maestros.`)
-      } else if (!tono.bases.includes(l.base)) {
+        err(`${campo}.tono`, `Talla ${l.talla}: el tono "${l.tono}" no existe en los maestros.`)
+      } else if (esEnvio && input.proceso === 'TINTORERIA' && tono.activo === false) {
         ok = false
-        const desde = tono.bases.map((b) => NOMBRE_BASE[b]).join(' o ')
-        err(
-          `${campo}.tono`,
-          `Talla ${l.talla} ${NOMBRE_BASE[l.base]}: el tono ${nombreTono(tono.cod, maestros.tonos)} no sale de base ${NOMBRE_BASE[l.base]} (sale de ${desde || 'ninguna base'}).`,
-        )
+        err(`${campo}.tono`, `Talla ${l.talla}: el tono ${nombreTono(tono.cod, maestros.tonos)} está inactivo: elige otro tono.`)
       }
     }
     if (ok) validas.push(l)
@@ -243,9 +235,18 @@ export function validarRemision(
 
   // Insumos
   ;(input.insumos ?? []).forEach((ins, i) => {
-    if (!ins.insumo || !String(ins.insumo).trim()) err(`insumos[${i}].insumo`, 'Escribe el nombre del insumo entregado.')
-    if (!esEnteroNoNegativo(ins.cantidad)) {
-      err(`insumos[${i}].cantidad`, `${ins.insumo || 'Insumo'}: la cantidad debe ser un número entero de 0 o más.`)
+    const insumo = ins.insumoId ? maestros.insumos?.find((x) => x.id === ins.insumoId) : undefined
+    const nombre = (ins.insumo && String(ins.insumo).trim()) || insumo?.nombre || 'Insumo'
+    if (ins.insumoId && !insumo) err(`insumos[${i}].insumoId`, `${nombre}: el insumo no existe en el inventario.`)
+    if (!insumo && (!ins.insumo || !String(ins.insumo).trim())) err(`insumos[${i}].insumo`, 'Escribe el nombre del insumo entregado.')
+    const fraccionable = insumo !== undefined && insumo.unidad !== 'und'
+    const q = ins.cantidad
+    const cantidadOk = fraccionable ? typeof q === 'number' && Number.isFinite(q) && q >= 0 : esEnteroNoNegativo(q)
+    if (!cantidadOk) {
+      err(
+        `insumos[${i}].cantidad`,
+        fraccionable ? `${nombre}: la cantidad debe ser un número de 0 o más.` : `${nombre}: la cantidad debe ser un número entero de 0 o más.`,
+      )
     }
   })
 

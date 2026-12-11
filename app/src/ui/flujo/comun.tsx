@@ -1,8 +1,9 @@
 import { useState } from 'react'
 import { Link } from 'react-router-dom'
 import { RepoError } from '../../data/repo'
+import { skusDeIngreso } from '../../domain/inventario'
 import { validarIngreso, validarInspeccion, validarRemision } from '../../domain/validaciones'
-import type { ErrorValidacion } from '../../domain/types'
+import type { CodigoBarras, ErrorValidacion, IngresoBodega, Sku } from '../../domain/types'
 import { num } from '../format'
 import { useUsuario } from '../hooks'
 import { linkWhatsApp } from './estado'
@@ -64,11 +65,16 @@ export function PieGuardar(props: { ctx: Ctx; borrador: Borrador; onGuardado: (r
     try {
       const repo = ctx.datos.repo
       let numero: number | undefined
+      let ingreso: IngresoBodega | undefined
+      let codigos: CodigoBarras[] | undefined
       if (mov.kind === 'remision') numero = (await repo.registrarRemision(mov.input)).numero
       else if (mov.kind === 'inspeccion') await repo.registrarInspeccion(mov.input)
-      else await repo.registrarIngreso(mov.input)
+      else {
+        ingreso = await repo.registrarIngreso(mov.input)
+        codigos = await codigosDeIngreso(ingreso, ctx)
+      }
       setUsuario(quien.trim())
-      onGuardado({ movimiento: mov, titular: borrador.titular, numero })
+      onGuardado({ movimiento: mov, titular: borrador.titular, numero, ingreso, codigos })
     } catch (e) {
       setErrGuardar(e instanceof RepoError ? e.errores.map((x) => x.mensaje).join('\n') : e instanceof Error ? e.message : String(e))
       setConfirmando(false)
@@ -122,6 +128,27 @@ export function PieGuardar(props: { ctx: Ctx; borrador: Borrador; onGuardado: (r
   )
 }
 
+/** SKUs del ingreso (con el dominio; si no está listo, se arman aquí con la misma regla). */
+export function skusIngreso(ingreso: IngresoBodega, ctx: Ctx): Sku[] {
+  try {
+    return skusDeIngreso(ingreso, ctx.orden, ctx.datos.maestros)
+  } catch {
+    const pre = ctx.ref ? `${ctx.ref.categoria}-${ctx.ref.cod}` : ctx.orden.referenciaCod
+    return [...new Set(ingreso.lineas.map((l) => `${pre}-${l.talla}-${l.tono}${l.calidad === 'SEGUNDA' ? '-2DA' : ''}`))]
+  }
+}
+
+/** Códigos de barras del ingreso recién guardado. El repo ya los asignó; pedirlos de nuevo no cambia ninguno. */
+async function codigosDeIngreso(ingreso: IngresoBodega, ctx: Ctx): Promise<CodigoBarras[] | undefined> {
+  const skus = skusIngreso(ingreso, ctx)
+  try {
+    const cs = await ctx.datos.repo.asignarCodigosBarras(skus)
+    return skus.map((k) => cs.find((c) => c.sku === k)).filter((c): c is CodigoBarras => !!c)
+  } catch {
+    return undefined
+  }
+}
+
 function completar(m: Movimiento, quien: string, obs: string): Movimiento {
   const o = obs || undefined
   if (m.kind === 'remision') return { kind: 'remision', input: { ...m.input, registradoPor: quien, observaciones: o } }
@@ -130,7 +157,8 @@ function completar(m: Movimiento, quien: string, obs: string): Movimiento {
 }
 
 export function Exito(props: { r: Resultado; ctx: Ctx }) {
-  const { r, ctx } = props
+  const { ctx } = props
+  const r = conCodigos(props.r, ctx)
   const { texto, telefono } = textoMovimiento(r, ctx)
   const esRemision = r.movimiento.kind === 'remision'
   return (
@@ -139,6 +167,7 @@ export function Exito(props: { r: Resultado; ctx: Ctx }) {
         <div className={s.ok} aria-hidden>✓</div>
         <h1>Guardado</h1>
         <p style={{ fontSize: 18 }}>{r.titular.replace(/^Vas a /, 'Se registró: ')}</p>
+        {r.ingreso && <CodigosIngreso r={r} ctx={ctx} />}
         <pre style={{ textAlign: 'left', whiteSpace: 'pre-wrap', background: 'var(--zero)', padding: 12, borderRadius: 6, fontSize: 14 }}>{texto}</pre>
         <div className={s.acciones}>
           <a className={`btn ${s.verde}`} href={linkWhatsApp(texto, telefono)} target="_blank" rel="noreferrer">
@@ -149,5 +178,51 @@ export function Exito(props: { r: Resultado; ctx: Ctx }) {
         {esRemision && !telefono && <p className="muted">Este tercero no tiene teléfono guardado: WhatsApp te deja elegir el contacto.</p>}
       </div>
     </section>
+  )
+}
+
+/** Si el ingreso se guardó sin poder leer los códigos, se buscan en los datos ya recargados. */
+function conCodigos(r: Resultado, ctx: Ctx): Resultado {
+  if (!r.ingreso || r.codigos?.length) return r
+  const skus = skusIngreso(r.ingreso, ctx)
+  const codigos = skus.map((k) => ctx.datos.codigos.find((c) => c.sku === k)).filter((c): c is CodigoBarras => !!c)
+  return codigos.length ? { ...r, codigos } : r
+}
+
+/** Códigos de barras asignados en el ingreso + botón grande para imprimir sus etiquetas. */
+function CodigosIngreso(props: { r: Resultado; ctx: Ctx }) {
+  const { r, ctx } = props
+  const ingreso = r.ingreso!
+  const skus = skusIngreso(ingreso, ctx)
+  const cant = new Map<string, number>()
+  for (const l of ingreso.lineas) {
+    const k = skusIngreso({ ...ingreso, lineas: [l] }, ctx)[0]
+    if (k) cant.set(k, (cant.get(k) ?? 0) + l.cantidad)
+  }
+  return (
+    <div style={{ textAlign: 'left', margin: '12px 0' }}>
+      <h2 style={{ margin: '0 0 8px', fontSize: 20 }}>Códigos de barras</h2>
+      <div className="scroll">
+        <table>
+          <thead><tr><th>SKU</th><th>Código</th><th className="n">Piezas</th></tr></thead>
+          <tbody>
+            {skus.map((k) => {
+              const c = r.codigos?.find((x) => x.sku === k)
+              return (
+                <tr key={k}>
+                  <td><span className="codigo" style={{ fontSize: 15 }}>{k}</span></td>
+                  <td>{c ? <b style={{ fontFamily: 'monospace', fontSize: 16 }}>{c.codigo}</b> : <span className="muted">asignando…</span>}</td>
+                  <td className="n">{num(cant.get(k) ?? 0)}</td>
+                </tr>
+              )
+            })}
+          </tbody>
+        </table>
+      </div>
+      <Link className={`btn primary ${s.guardar}`} style={{ marginTop: 12, display: 'flex', alignItems: 'center', justifyContent: 'center', textDecoration: 'none' }}
+        to={`/etiquetas?ingreso=${encodeURIComponent(ingreso.id)}`}>
+        Imprimir etiquetas de este ingreso
+      </Link>
+    </div>
   )
 }

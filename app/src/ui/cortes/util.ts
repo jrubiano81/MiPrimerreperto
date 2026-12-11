@@ -1,7 +1,7 @@
 import { balanceLote } from '../../domain/balance'
 import { formatearCodigoSatelite, siguienteConsecutivoSatelite } from '../../domain/consecutivo'
 import type {
-  BalanceLote, Categoria, CurvaPorBase, EstadoLote, OrdenCorte, Proceso, Tercero, TipoTercero,
+  BalanceLote, Categoria, Curva, EstadoLote, OrdenCorte, Proceso, Tercero, TipoTercero,
 } from '../../domain/types'
 import { RepoError } from '../../data/repo'
 import type { Datos } from '../hooks'
@@ -39,11 +39,17 @@ export const NOMBRE_ETAPA: Record<BalanceLote['etapaActual'], string> = {
   BODEGA: 'Bodega',
 }
 
-/** Total de una curva por base (local, para no depender de nada más mientras se escribe). */
-export function totalDe(curva: CurvaPorBase): number {
+/** Total de piezas de una curva por talla. */
+export function totalDe(curva: Curva): number {
   let s = 0
-  for (const c of Object.values(curva)) for (const q of Object.values(c ?? {})) s += Number(q) || 0
+  for (const q of Object.values(curva ?? {})) s += Number(q) || 0
   return s
+}
+
+/** 1.5 → '1,5' (decimal a la colombiana, sin unidad). */
+export function decimal(v?: number, digitos = 2): string {
+  if (v === undefined || v === null || !Number.isFinite(v)) return ''
+  return v.toLocaleString('es-CO', { maximumFractionDigits: digitos })
 }
 
 /** Balance de un lote sin tumbar la pantalla si el cálculo falla. */

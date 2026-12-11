@@ -63,10 +63,10 @@ function ReciboDe(props: {
   let totB = 0, totD = 0, totF = 0
   const totPoder = sumaMapa(enPoder)
   for (const k of filas) {
-    const { base, tono } = deClave(k)
+    const { tono } = deClave(k)
     for (const t of tallas) {
       const b = get(buenas, k, t), d = get(defecto, k, t), p = get(enPoder, k, t)
-      if (b + d > 0) lineas.push({ talla: t, base, ...(tono ? { tono } : {}), cantidad: b, ...(d ? { defecto: d } : {}) })
+      if (b + d > 0) lineas.push({ talla: t, ...(tono ? { tono } : {}), cantidad: b, ...(d ? { defecto: d } : {}) })
       if (b + d > p) respaldo.push(`${etiquetaClave(m, k)} talla ${t}: recibes ${b + d} y ${nombre} solo tiene ${p}.`)
       totB += b; totD += d; totF += Math.max(0, p - b - d)
     }

@@ -1,12 +1,14 @@
 import type {
-  Base, CurvaPorBase, Fecha, InsumoEntregado, LineaCalidad, LineaIngreso, LineaRemision, Maestros, OrdenCorte, Proceso,
-  Referencia, Tela, Tercero, Tono,
+  Curva, Fecha, Insumo, InsumoEntregado, LineaCalidad, LineaFicha, LineaIngreso, LineaRemision, Maestros,
+  NuevoRollo, OrdenCorte, Proceso, Referencia, RolloTela, Tela, Tercero, Tono,
 } from '../domain/types'
 import type { Repo } from './repo'
 
 /*
  * Maestros iniciales con los datos REALES de docs/memoria-negocio.md (10 dic 2026).
  * Ids fijos para que la semilla local y la de la nube coincidan.
+ *
+ * v2: sin bases (Índigo/Negro/APT). El color de partida lo da la tela; el tono sale en tintorería.
  */
 
 const T_PANTALON = ['06', '08', '10', '12', '14', '16', '18', '20']
@@ -47,64 +49,140 @@ export const TERCEROS_INICIALES: Tercero[] = [
   },
 ]
 
-const ref = (
-  categoria: Referencia['categoria'], cod: string, nombre: string, tallas: string[],
-  precioMayor: number, precioDetal: number, consumoTelaM?: number,
-): Referencia => ({ cod, nombre, categoria, tallas, precioMayor, precioDetal, consumoTelaM, activo: true })
+// ---------------------------------------------------------------- Tonos (12 de la memoria, sin "Hielo")
 
-export const REFERENCIAS_INICIALES: Referencia[] = [
-  ref('PT', 'SK', 'Skinny', T_PANTALON, 42000, 104990, 1.0),
-  ref('PT', 'AC', 'Americano Cross', T_PANTALON, 43000, 104990, 1.14),
-  ref('PT', 'BC', 'Bota Campana', T_06_16, 48000, 114990, 1.14),
-  ref('PT', 'BR', 'Bota Recta Rígido', T_06_16, 48000, 124990, 1.14),
-  ref('PT', 'PL', 'Palazzo Licrado', T_06_16, 51000, 124990, 1.2),
-  ref('PT', 'WL', 'Wideleg', T_06_16, 48000, 124990, 1.2),
-  ref('PT', 'BG', 'Baggy', T_06_16, 0, 0),
-  ref('PT', 'OB', 'Overol Baggy', T_06_16, 0, 0),
-  ref('PT', 'BF', 'Bota Recta Flecos', T_06_16, 0, 0),
-  ref('FA', 'FL', 'Falda Larga', T_06_14, 46000, 124990, 1.14),
-  ref('FA', 'FC', 'Falda Corta', T_06_14, 31000, 74990),
-  ref('SH', 'SF', 'Short Flecos', T_06_16, 31000, 74990),
-  ref('SH', 'SB', 'Short Bota', T_06_16, 31000, 74990),
-  ref('CH', 'CF', 'Chaqueta Flecos', T_CHAQUETA, 39000, 109990, 0.9),
-  ref('CH', 'CP', 'Chaqueta Pretinas', T_CHAQUETA, 39000, 109990, 0.9),
+/** Costo estimado = valor bajo del rango de la tabla de procesos de Tintorería California. */
+export const TONOS_INICIALES: Tono[] = [
+  { cod: 'NG', nombre: 'Negro', proceso: 'Teñido sólido negro', costoEstimado: 4200, activo: true },
+  { cod: 'GR', nombre: 'Gris', proceso: 'Stone wash + teñido gris', costoEstimado: 4200, activo: true },
+  { cod: 'GF', nombre: 'Gris Frosteado', proceso: 'Bleach + teñido gris frío', costoEstimado: 4200, activo: true },
+  { cod: 'IN', nombre: 'Industrial', proceso: 'Stone wash estándar', costoEstimado: 3800, activo: true },
+  { cod: 'MO', nombre: 'Medio Oscuro', proceso: 'Stone wash moderado', costoEstimado: 3800, activo: true },
+  { cod: 'ME', nombre: 'Medio', proceso: 'Stone wash + enzimático', costoEstimado: 3800, activo: true },
+  { cod: 'MC', nombre: 'Medio Claro', proceso: 'Enzimático + suavizado', costoEstimado: 3800, activo: true },
+  { cod: 'FM', nombre: 'Frosteado Medio', proceso: 'Bleach parcial + stone', costoEstimado: 4200, activo: true },
+  { cod: 'FB', nombre: 'Frosteado Matizado Bebé', proceso: 'Bleach suave + tono azul bebé', costoEstimado: 4500, activo: true },
+  { cod: 'FV', nombre: 'Frosteado Matizado Verde', proceso: 'Bleach + tintura verde oliva', costoEstimado: 4500, activo: true },
+  { cod: 'VE', nombre: 'Verdoso', proceso: 'Teñido verde + stone', costoEstimado: 4200, activo: true },
+  { cod: 'FA2', nombre: 'Frosteado Achocolatado', proceso: 'Bleach + tintura marrón', costoEstimado: 4500, activo: true },
 ]
+
+// ---------------------------------------------------------------- Telas
 
 /*
- * Base APT (apta para teñir): pregunta abierta. Por ahora "cualquier tono", así que todos los tonos
- * aceptan también APT para que el envío a tintorería de un corte APT no quede bloqueado.
- * Costo estimado = valor bajo del rango de la tabla de procesos.
+ * Color: 'Azul' (antes base Índigo) o 'Negra' (antes base Negro), según el nombre de la tela.
+ * La memoria no trae composición. Stock mínimo 100 m: SUPUESTO para que funcionen las alertas (ajústalo en Maestros).
  */
-const DESDE_INDIGO: Base[] = ['INDIGO', 'APT']
-const DESDE_NEGRO: Base[] = ['NEGRO', 'APT']
-export const TONOS_INICIALES: Tono[] = [
-  { cod: 'NG', nombre: 'Negro', bases: DESDE_NEGRO, proceso: 'Teñido sólido negro', costoEstimado: 4200 },
-  { cod: 'GR', nombre: 'Gris', bases: DESDE_NEGRO, proceso: 'Stone wash + teñido gris', costoEstimado: 4200 },
-  { cod: 'GF', nombre: 'Gris Frosteado', bases: DESDE_NEGRO, proceso: 'Bleach + teñido gris frío', costoEstimado: 4200 },
-  { cod: 'IN', nombre: 'Industrial', bases: DESDE_INDIGO, proceso: 'Stone wash estándar', costoEstimado: 3800 },
-  { cod: 'MO', nombre: 'Medio Oscuro', bases: DESDE_INDIGO, proceso: 'Stone wash moderado', costoEstimado: 3800 },
-  { cod: 'ME', nombre: 'Medio', bases: DESDE_INDIGO, proceso: 'Stone wash + enzimático', costoEstimado: 3800 },
-  { cod: 'MC', nombre: 'Medio Claro', bases: DESDE_INDIGO, proceso: 'Enzimático + suavizado', costoEstimado: 3800 },
-  { cod: 'FM', nombre: 'Frosteado Medio', bases: DESDE_INDIGO, proceso: 'Bleach parcial + stone', costoEstimado: 4200 },
-  { cod: 'FB', nombre: 'Frosteado Matizado Bebé', bases: DESDE_INDIGO, proceso: 'Bleach suave + tono azul bebé', costoEstimado: 4500 },
-  { cod: 'FV', nombre: 'Frosteado Matizado Verde', bases: DESDE_INDIGO, proceso: 'Bleach + tintura verde oliva', costoEstimado: 4500 },
-  { cod: 'VE', nombre: 'Verdoso', bases: DESDE_INDIGO, proceso: 'Teñido verde + stone', costoEstimado: 4200 },
-  { cod: 'FA2', nombre: 'Frosteado Achocolatado', bases: DESDE_INDIGO, proceso: 'Bleach + tintura marrón', costoEstimado: 4500 },
-]
-
-const tela = (id: string, nombre: string, base: Base, anchoM: number, precioMetro: number): Tela => ({
-  id, nombre, base, anchoM, precioMetro, proveedor: 'Invertex', activo: true,
+const tela = (id: string, nombre: string, color: 'Azul' | 'Negra', anchoM: number, precioMetro: number): Tela => ({
+  id, nombre, color, anchoM, precioMetro, proveedor: 'Invertex', stockMinimoM: 100, activo: true,
 })
 
 export const TELAS_INICIALES: Tela[] = [
-  tela('tela-magnun-negra-115', 'Magnun Negra 11.5 Onz', 'NEGRO', 1.7, 12600),
-  tela('tela-magnun-azul-105', 'Magnun Azul 10.5 Onz', 'INDIGO', 1.7, 12600),
-  tela('tela-magnun-azul-1275', 'Magnun Azul 12.75 Onz', 'INDIGO', 1.7, 12600),
-  tela('tela-velvet-azul', 'Velvet Azul', 'INDIGO', 1.35, 13400),
-  tela('tela-oslo', 'Oslo', 'INDIGO', 1.5, 14600),
-  tela('tela-croscros-black-blue', 'CrosCros Black Blue', 'NEGRO', 1.5, 13600),
-  tela('tela-croscros-azul', 'CrosCros Azul', 'INDIGO', 1.5, 13600),
-  tela('tela-london-azul', 'London Azul', 'INDIGO', 1.5, 14600),
+  tela('tela-magnun-negra-115', 'Magnun Negra 11.5 Onz', 'Negra', 1.7, 12600),
+  tela('tela-magnun-azul-105', 'Magnun Azul 10.5 Onz', 'Azul', 1.7, 12600),
+  tela('tela-magnun-azul-1275', 'Magnun Azul 12.75 Onz', 'Azul', 1.7, 12600),
+  tela('tela-velvet-azul', 'Velvet Azul', 'Azul', 1.35, 13400),
+  tela('tela-oslo', 'Oslo', 'Azul', 1.5, 14600),
+  tela('tela-croscros-black-blue', 'CrosCros Black Blue', 'Negra', 1.5, 13600),
+  tela('tela-croscros-azul', 'CrosCros Azul', 'Azul', 1.5, 13600),
+  tela('tela-london-azul', 'London Azul', 'Azul', 1.5, 14600),
+]
+
+const TELAS_AZULES = TELAS_INICIALES.filter((t) => t.color === 'Azul').map((t) => t.id)
+const TELAS_NEGRAS = TELAS_INICIALES.filter((t) => t.color === 'Negra').map((t) => t.id)
+
+// ---------------------------------------------------------------- Insumos
+
+/*
+ * Costos de la hoja Costos: cremallera 12 cm $453,78 → $454; 15 cm $537,82 → $538 (Textiles N&G);
+ * botón $200; etiqueta de talla $45; cartón $500.
+ * Cremallera 10 cm: PREGUNTA ABIERTA (sin costo y ninguna ficha la usa todavía).
+ * Stock mínimo: SUPUESTO para que funcionen las alertas (ajústalo en Maestros → Insumos).
+ */
+const cremallera = (color: 'Azul' | 'Negra', largoCm: 10 | 12 | 15): Insumo => ({
+  id: `CRE-${color === 'Azul' ? 'AZ' : 'NG'}-${largoCm}`,
+  nombre: `Cremallera ${color.toLowerCase()} ${largoCm} cm`,
+  tipo: 'CREMALLERA', color, largoCm, unidad: 'und',
+  costoUnitario: largoCm === 12 ? 454 : largoCm === 15 ? 538 : undefined,
+  proveedor: 'Textiles N&G',
+  stockMinimo: largoCm === 10 ? undefined : 100,
+  seEntregaEn: 'CONFECCION', activo: true,
+})
+
+export const INSUMOS_INICIALES: Insumo[] = [
+  cremallera('Azul', 10), cremallera('Azul', 12), cremallera('Azul', 15),
+  cremallera('Negra', 10), cremallera('Negra', 12), cremallera('Negra', 15),
+  { id: 'BOTON', nombre: 'Botón', tipo: 'BOTON', unidad: 'und', costoUnitario: 200, stockMinimo: 300, seEntregaEn: 'ACABADO', activo: true },
+  { id: 'ETQ-TALLA', nombre: 'Etiqueta de talla', tipo: 'ETIQUETA_TALLA', unidad: 'und', costoUnitario: 45, stockMinimo: 300, seEntregaEn: 'CONFECCION', activo: true },
+  { id: 'INST-LAVADO', nombre: 'Instrucción de lavado', tipo: 'INSTRUCCION_LAVADO', unidad: 'und', stockMinimo: 300, seEntregaEn: 'CONFECCION', activo: true },
+  { id: 'GARRA', nombre: 'Garra', tipo: 'GARRA', unidad: 'und', stockMinimo: 300, seEntregaEn: 'CONFECCION', activo: true },
+  { id: 'CARTON', nombre: 'Cartón', tipo: 'CARTON', unidad: 'und', costoUnitario: 500, stockMinimo: 300, seEntregaEn: 'ACABADO', activo: true },
+]
+
+// ---------------------------------------------------------------- Referencias y ficha técnica
+
+/** Ficha de pantalón / falda / short: cremallera 12 cm en 06–10 y 15 cm de 12 en adelante, azul o negra según la tela. */
+function fichaInferior(tallas: string[]): LineaFicha[] {
+  const cortas = tallas.filter((t) => ['06', '08', '10'].includes(t))
+  const largas = tallas.filter((t) => Number(t) >= 12)
+  return [
+    { insumoId: 'CRE-AZ-12', cantidad: 1, tallas: cortas, telaIds: TELAS_AZULES },
+    { insumoId: 'CRE-AZ-15', cantidad: 1, tallas: largas, telaIds: TELAS_AZULES },
+    { insumoId: 'CRE-NG-12', cantidad: 1, tallas: cortas, telaIds: TELAS_NEGRAS },
+    { insumoId: 'CRE-NG-15', cantidad: 1, tallas: largas, telaIds: TELAS_NEGRAS },
+    { insumoId: 'ETQ-TALLA', cantidad: 1 },
+    { insumoId: 'INST-LAVADO', cantidad: 1 },
+    { insumoId: 'GARRA', cantidad: 1 },
+    { insumoId: 'BOTON', cantidad: 1 },
+    { insumoId: 'CARTON', cantidad: 1 },
+  ]
+}
+
+/** Chaquetas: lo demás (botones, remaches, cremallera) está POR CONFIRMAR con Julián. */
+const FICHA_CHAQUETA: LineaFicha[] = [
+  { insumoId: 'ETQ-TALLA', cantidad: 1 },
+  { insumoId: 'INST-LAVADO', cantidad: 1 },
+  { insumoId: 'CARTON', cantidad: 1 },
+]
+
+const T_MAGNUN_OSLO = ['tela-magnun-azul-1275', 'tela-magnun-azul-105', 'tela-magnun-negra-115', 'tela-oslo']
+const T_CROSCROS = ['tela-croscros-azul', 'tela-croscros-black-blue']
+
+/**
+ * anchoConsumoM = ancho NOMINAL de la tela principal (la primera de `telaIds`). SUPUESTO: la memoria no dice con
+ * qué ancho se midió el consumo estándar; confirmar con el trazador.
+ */
+const ref = (
+  categoria: Referencia['categoria'], cod: string, nombre: string, tallas: string[],
+  precioMayor: number, precioDetal: number, consumoTelaM?: number, telaIds?: string[],
+): Referencia => {
+  const principal = TELAS_INICIALES.find((t) => t.id === telaIds?.[0])
+  return {
+    cod, nombre, categoria, tallas, precioMayor, precioDetal, consumoTelaM,
+    anchoConsumoM: consumoTelaM !== undefined ? principal?.anchoM : undefined,
+    telaIds,
+    ficha: categoria === 'CH' ? FICHA_CHAQUETA : fichaInferior(tallas),
+    activo: true,
+  }
+}
+
+export const REFERENCIAS_INICIALES: Referencia[] = [
+  ref('PT', 'SK', 'Skinny', T_PANTALON, 42000, 104990, 1.0, ['tela-velvet-azul']),
+  ref('PT', 'AC', 'Americano Cross', T_PANTALON, 43000, 104990, 1.14, T_CROSCROS),
+  ref('PT', 'BC', 'Bota Campana', T_06_16, 48000, 114990, 1.14, T_CROSCROS),
+  ref('PT', 'BR', 'Bota Recta Rígido', T_06_16, 48000, 124990, 1.14, T_MAGNUN_OSLO),
+  ref('PT', 'PL', 'Palazzo Licrado', T_06_16, 51000, 124990, 1.2, ['tela-london-azul']),
+  ref('PT', 'WL', 'Wideleg', T_06_16, 48000, 124990, 1.2, T_MAGNUN_OSLO),
+  ref('PT', 'BG', 'Baggy', T_06_16, 0, 0),
+  ref('PT', 'OB', 'Overol Baggy', T_06_16, 0, 0),
+  ref('PT', 'BF', 'Bota Recta Flecos', T_06_16, 0, 0),
+  ref('FA', 'FL', 'Falda Larga', T_06_14, 46000, 124990, 1.14, T_CROSCROS),
+  ref('FA', 'FC', 'Falda Corta', T_06_14, 31000, 74990),
+  ref('SH', 'SF', 'Short Flecos', T_06_16, 31000, 74990),
+  ref('SH', 'SB', 'Short Bota', T_06_16, 31000, 74990),
+  // Chaquetas: consumo 0,85–0,95 m (se deja 0,9); la tela no está en la memoria.
+  ref('CH', 'CF', 'Chaqueta Flecos', T_CHAQUETA, 39000, 109990, 0.9),
+  ref('CH', 'CP', 'Chaqueta Pretinas', T_CHAQUETA, 39000, 109990, 0.9),
 ]
 
 /** Copia nueva (sin referencias compartidas) de los maestros iniciales. */
@@ -114,6 +192,7 @@ export function maestrosIniciales(): Maestros {
     referencias: REFERENCIAS_INICIALES,
     tonos: TONOS_INICIALES,
     telas: TELAS_INICIALES,
+    insumos: INSUMOS_INICIALES,
   })
 }
 
@@ -128,23 +207,24 @@ function hace(n: number): Fecha {
   return new Date(Date.now() - 5 * 3600_000 - n * 86_400_000).toISOString().slice(0, 10)
 }
 
-/** Líneas (talla, base) a partir de la curva, aplicando `f` a cada cantidad. */
-function lineas(curva: CurvaPorBase, f: (q: number) => number = (q) => q): LineaRemision[] {
-  const out: LineaRemision[] = []
-  for (const [base, c] of Object.entries(curva) as [Base, Record<string, number>][]) {
-    for (const [talla, q] of Object.entries(c)) {
-      const cant = f(q)
-      if (cant > 0) out.push({ talla, base, cantidad: cant })
-    }
+/** Generador pseudoaleatorio fijo (los ejemplos salen iguales siempre). */
+function aleatorio(semilla: number): () => number {
+  let x = semilla
+  return () => {
+    x = (x * 1103515245 + 12345) % 2147483648
+    return x / 2147483648
   }
-  return out
 }
 
-/** Reparte cada línea en dos tonos según su base (mitad y mitad). */
-function conTonos(ls: LineaRemision[], tonos: Partial<Record<Base, [string, string]>>): LineaRemision[] {
+/** Líneas por talla a partir de la curva. */
+function lineas(curva: Curva): LineaRemision[] {
+  return Object.entries(curva).filter(([, q]) => q > 0).map(([talla, cantidad]) => ({ talla, cantidad }))
+}
+
+/** Reparte cada talla en dos tonos (mitad y mitad). */
+function conTonos(ls: LineaRemision[], [a, b]: [string, string]): LineaRemision[] {
   const out: LineaRemision[] = []
   for (const l of ls) {
-    const [a, b] = tonos[l.base] ?? ['IN', 'ME']
     const mitad = Math.floor(l.cantidad / 2)
     if (mitad > 0) out.push({ ...l, tono: a, cantidad: mitad })
     if (l.cantidad - mitad > 0) out.push({ ...l, tono: b, cantidad: l.cantidad - mitad })
@@ -164,13 +244,13 @@ function recibo(enviado: LineaRemision[], menos: number, defecto: number): Linea
   })
 }
 
-/** Suma por (talla, tono) — calidad e ingreso no llevan base. */
+/** Suma por (talla, tono). */
 function porTallaTono(ls: LineaRemision[]): { talla: string; tono: string; cantidad: number }[] {
   const m = new Map<string, { talla: string; tono: string; cantidad: number }>()
   for (const l of ls) {
     const k = `${l.talla}|${l.tono ?? ''}`
     const x = m.get(k) ?? { talla: l.talla, tono: l.tono ?? '', cantidad: 0 }
-    x.cantidad += l.cantidad
+    x.cantidad += l.cantidad + (l.defecto ?? 0)
     m.set(k, x)
   }
   return [...m.values()]
@@ -182,23 +262,28 @@ interface PasoEjemplo {
   hasta: 'CORTE' | 'EN_CONFECCION' | 'EN_TINTORERIA' | 'EN_GARRA' | 'EN_ACABADOS' | 'EN_CALIDAD' | 'TERMINADO'
   /** Días desde el corte hasta cada paso. */
   dias: number[]
-  tonos?: Partial<Record<Base, [string, string]>>
+  tonos?: [string, string]
   reasignarA?: string
+  /** Metros a descontar de los rollos de la tela (consumo real). Si no, solo se anota `telaUsada`. */
+  consumoRollosM?: number
+  /** Metros que el último rollo usado queda en negativo (el proveedor despachó menos). */
+  pasarseM?: number
 }
 
-function curvaDe(tallas: string[], base: Base, cantidades: number[]): CurvaPorBase {
-  return { [base]: Object.fromEntries(tallas.map((t, i) => [t, cantidades[i] ?? 0])) }
+function curvaDe(tallas: string[], cantidades: number[]): Curva {
+  return Object.fromEntries(tallas.map((t, i) => [t, cantidades[i] ?? 0]).filter(([, q]) => (q as number) > 0))
 }
 
 function nuevaOrden(
-  fechaN: number, referenciaCod: string, sateliteId: string, curva: CurvaPorBase, telaId: string,
-  metros: Partial<Record<Base, number>>, garra = false,
+  fechaN: number, referenciaCod: string, sateliteId: string, curva: Curva, telaId: string,
+  metros: number, garra = false,
 ): PasoEjemplo['orden'] {
   const ruta: Proceso[] = garra ? ['CONFECCION', 'TINTORERIA', 'GARRA', 'ACABADO'] : ['CONFECCION', 'TINTORERIA', 'ACABADO']
+  const anchoNominal = TELAS_INICIALES.find((t) => t.id === telaId)?.anchoM
   return {
     sateliteId, fecha: hace(fechaN), referenciaCod, coleccion: 'Temporada fin de año 2026', mercado: 'Mayorista',
     curva, telaId, telaUsada: metros, unidadTela: 'm',
-    trazo: { anchoM: 1.6, largoM: 5.5, capas: 40, piezasTrazadas: 6, fechaTrazo: hace(fechaN + 1), balaca: false },
+    trazo: { anchoM: anchoNominal, largoM: 5.5, capas: 40, piezasTrazadas: 6, fechaTrazo: hace(fechaN + 1), balaca: false },
     fechaCorte: hace(fechaN), ruta,
     tercerosPlaneados: { TINTORERIA: 'tin-california', ACABADO: 'acab-pendiente', ...(garra ? { GARRA: sateliteId } : {}) },
     cortadoPor: 'Cortador', revisadoPor: 'Julián', observaciones: 'Orden de ejemplo para conocer el sistema.',
@@ -206,58 +291,116 @@ function nuevaOrden(
   }
 }
 
+/** Rollos de ejemplo: dos compras por tela (factura y partida), anchos medidos ±4 cm del nominal, 40–60 m. */
+function rollosDeEjemplo(): NuevoRollo[] {
+  const rnd = aleatorio(2026)
+  // Cuántos rollos por compra según lo que se usa en los ejemplos.
+  const cuantos: Record<string, [number, number]> = {
+    'tela-croscros-azul': [9, 3], 'tela-croscros-black-blue': [3, 3], 'tela-london-azul': [5, 2],
+    'tela-magnun-negra-115': [6, 2], 'tela-velvet-azul': [5, 3], 'tela-magnun-azul-1275': [3, 2],
+    'tela-oslo': [2, 2], 'tela-magnun-azul-105': [2, 0],
+  }
+  const out: NuevoRollo[] = []
+  let factura = 4810
+  TELAS_INICIALES.forEach((t, i) => {
+    const [a, b] = cuantos[t.id] ?? [2, 0]
+    const compras: [number, number][] = [[a, 75], [b, 20]]
+    compras.forEach(([n, dias], c) => {
+      factura += 7
+      for (let k = 0; k < n; k++) {
+        const ancho = Math.round(((t.anchoM ?? 1.5) - 0.04 + rnd() * 0.08) * 100) / 100
+        const metros = Math.round((40 + rnd() * 20) * 10) / 10
+        out.push({
+          telaId: t.id, fechaEntrada: hace(dias - i % 3), proveedor: t.proveedor, factura: `FE-${factura}`,
+          partida: `P${String(230 + i * 4 + c).padStart(4, '0')}`, metros, anchoM: ancho, costoMetro: t.precioMetro,
+          registradoPor: POR,
+        })
+      }
+    })
+  })
+  return out
+}
+
+/** Compras de insumos (al menos una cremallera queda bajo el mínimo con lo que piden las órdenes). */
+const ENTRADAS_INSUMOS: [string, number][] = [
+  ['CRE-AZ-12', 600], ['CRE-AZ-15', 800], ['CRE-NG-12', 300], ['CRE-NG-15', 200],
+  ['ETQ-TALLA', 3000], ['INST-LAVADO', 3000], ['GARRA', 2000], ['BOTON', 2000], ['CARTON', 1500],
+]
+
 /**
- * Carga 8 órdenes de ejemplo en distintas etapas usando el repo (pasan por las mismas validaciones).
- * Devuelve la lista de avisos de los ejemplos que no se pudieron completar.
+ * Carga rollos, compras de insumos y 8 órdenes de ejemplo en distintas etapas usando el repo
+ * (pasan por las mismas validaciones). Devuelve la lista de avisos de lo que no se pudo completar.
  */
 export async function datosDeEjemplo(repo: Repo): Promise<string[]> {
+  const avisos: string[] = []
+  const maestros = await repo.getMaestros()
+
+  // Inventario de telas e insumos.
+  let rollos: RolloTela[] = []
+  try {
+    rollos = await repo.registrarRollos(rollosDeEjemplo())
+  } catch (e) {
+    avisos.push(`Rollos: ${e instanceof Error ? e.message : String(e)}`)
+  }
+  for (const [insumoId, cantidad] of ENTRADAS_INSUMOS) {
+    const ins = maestros.insumos.find((i) => i.id === insumoId)
+    try {
+      await repo.registrarMovimientoMaterial({
+        fecha: hace(70), tipo: 'ENTRADA', material: 'INSUMO', materialId: insumoId, cantidad,
+        costoUnitario: ins?.costoUnitario, documento: insumoId.startsWith('CRE-') ? 'FE-3301' : 'FE-3315',
+        observaciones: 'Compra de ejemplo', registradoPor: POR,
+      })
+    } catch (e) {
+      avisos.push(`Insumo ${insumoId}: ${e instanceof Error ? e.message : String(e)}`)
+    }
+  }
+
   const ejemplos: PasoEjemplo[] = [
-    // 1. Terminado: pasó por todo e ingresó a bodega.
+    // 1. Terminado: pasó por todo e ingresó a bodega. Tela descontada de los rollos.
     {
-      orden: nuevaOrden(62, 'FL', 'sat-wa', curvaDe(T_06_14, 'INDIGO', [20, 30, 40, 30, 20]), 'tela-croscros-azul', { INDIGO: 160 }),
-      hasta: 'TERMINADO', dias: [2, 28, 31, 38, 40, 45, 47, 48], tonos: { INDIGO: ['MO', 'MC'] },
+      orden: nuevaOrden(62, 'FL', 'sat-wa', curvaDe(T_06_14, [20, 30, 40, 30, 20]), 'tela-croscros-azul', 160),
+      hasta: 'TERMINADO', dias: [2, 28, 31, 38, 40, 45, 47, 48], tonos: ['MO', 'MC'], consumoRollosM: 161.4,
     },
     // 2. En calidad: volvió de acabados, falta revisar.
     {
-      orden: nuevaOrden(55, 'PL', 'sat-wig', curvaDe(T_06_16, 'INDIGO', [15, 25, 35, 35, 25, 15]), 'tela-london-azul', { INDIGO: 180 }),
-      hasta: 'EN_CALIDAD', dias: [1, 27, 29, 36, 38, 44], tonos: { INDIGO: ['IN', 'FM'] },
+      orden: nuevaOrden(55, 'PL', 'sat-wig', curvaDe(T_06_16, [15, 25, 35, 35, 25, 15]), 'tela-london-azul', 180),
+      hasta: 'EN_CALIDAD', dias: [1, 27, 29, 36, 38, 44], tonos: ['IN', 'FM'], consumoRollosM: 182.6,
     },
     // 3. En acabados, con garra puesta por el satélite después de tintorería.
     {
-      orden: nuevaOrden(48, 'CF', 'sat-jsq', curvaDe(T_CHAQUETA, 'INDIGO', [30, 50, 50, 30]), 'tela-magnun-azul-1275', { INDIGO: 145 }, true),
-      hasta: 'EN_ACABADOS', dias: [1, 26, 28, 35, 36, 40, 45], tonos: { INDIGO: ['ME', 'FB'] },
+      orden: nuevaOrden(48, 'CF', 'sat-jsq', curvaDe(T_CHAQUETA, [30, 50, 50, 30]), 'tela-magnun-azul-1275', 145, true),
+      hasta: 'EN_ACABADOS', dias: [1, 26, 28, 35, 36, 40, 45], tonos: ['ME', 'FB'],
     },
     // 4. En confección y ATRASADO (salió hace más de 30 días).
     {
-      orden: nuevaOrden(45, 'BC', 'sat-wa', curvaDe(T_06_16, 'INDIGO', [20, 30, 40, 40, 30, 20]), 'tela-croscros-azul', { INDIGO: 205 }),
-      hasta: 'EN_CONFECCION', dias: [2],
+      orden: nuevaOrden(45, 'BC', 'sat-wa', curvaDe(T_06_16, [20, 30, 40, 40, 30, 20]), 'tela-croscros-azul', 205),
+      hasta: 'EN_CONFECCION', dias: [2], consumoRollosM: 206.3,
     },
-    // 5. En tintorería (con faltante y defectos en confección).
+    // 5. En tintorería (con faltante y defectos en confección). Tela negra → tonos negros.
     {
-      orden: nuevaOrden(40, 'WL', 'sat-wim', curvaDe(T_06_16, 'NEGRO', [20, 30, 40, 40, 30, 20]), 'tela-magnun-negra-115', { NEGRO: 216 }),
-      hasta: 'EN_TINTORERIA', dias: [2, 32, 34], tonos: { NEGRO: ['NG', 'GR'] },
+      orden: nuevaOrden(40, 'WL', 'sat-wim', curvaDe(T_06_16, [20, 30, 40, 40, 30, 20]), 'tela-magnun-negra-115', 216),
+      hasta: 'EN_TINTORERIA', dias: [2, 32, 34], tonos: ['NG', 'GR'], consumoRollosM: 214.8,
     },
-    // 6. En confección, al día. Índigo y negro en el mismo corte.
+    // 6. En confección, al día. En tela negra.
     {
-      orden: nuevaOrden(12, 'AC', 'sat-wig', {
-        ...curvaDe(T_PANTALON, 'INDIGO', [10, 20, 30, 30, 20, 10, 6, 4]),
-        ...curvaDe(T_PANTALON, 'NEGRO', [5, 10, 15, 15, 10, 5, 0, 0]),
-      }, 'tela-croscros-azul', { INDIGO: 148, NEGRO: 68 }),
+      orden: nuevaOrden(12, 'AC', 'sat-wig', curvaDe(T_PANTALON, [10, 20, 30, 30, 20, 10, 6, 4]), 'tela-croscros-black-blue', 148),
       hasta: 'EN_CONFECCION', dias: [1],
     },
     // 7. Se creó para WIM y se reasignó a JSQ (la de WIM queda anulada; su código no se reutiliza).
     {
-      orden: nuevaOrden(3, 'SB', 'sat-wim', curvaDe(T_06_16, 'APT', [10, 15, 20, 20, 15, 10]), 'tela-oslo', { APT: 70 }),
+      orden: nuevaOrden(3, 'SB', 'sat-wim', curvaDe(T_06_16, [10, 15, 20, 20, 15, 10]), 'tela-oslo', 70),
       hasta: 'CORTE', dias: [], reasignarA: 'sat-jsq',
     },
-    // 8. Recién cortada: aún en sede.
+    // 8. Recién cortada: aún en sede. El último rollo traía menos metros de los facturados (queda en negativo).
     {
-      orden: nuevaOrden(1, 'SK', 'sat-wa', curvaDe(T_PANTALON, 'INDIGO', [20, 30, 40, 50, 40, 30, 20, 10]), 'tela-velvet-azul', { INDIGO: 240 }),
-      hasta: 'CORTE', dias: [],
+      orden: nuevaOrden(1, 'SK', 'sat-wa', curvaDe(T_PANTALON, [20, 30, 40, 50, 40, 30, 20, 10]), 'tela-velvet-azul', 240),
+      hasta: 'CORTE', dias: [], consumoRollosM: 200, pasarseM: 1.6,
     },
   ]
 
-  const avisos: string[] = []
+  /** Metros que le quedan a cada rollo mientras se reparten los consumos de ejemplo. */
+  const saldo = new Map(rollos.map((r) => [r.id, r.metros]))
+
   for (const ej of ejemplos) {
     let codigo = ej.orden.referenciaCod
     try {
@@ -267,7 +410,11 @@ export async function datosDeEjemplo(repo: Repo): Promise<string[]> {
         o = await repo.reasignarSatelite(o.id, ej.reasignarA, 'Ejemplo: el satélite no tenía cupo', POR)
         codigo = o.codigoSatelite
       }
-      await avanzar(repo, o, ej)
+      if (ej.consumoRollosM) {
+        const consumos = repartirEnRollos(rollos.filter((r) => r.telaId === o.telaId), saldo, ej.consumoRollosM, ej.pasarseM)
+        if (consumos.length) o = await repo.registrarConsumoCorte(o.id, consumos, POR)
+      }
+      await avanzar(repo, o, ej, maestros)
     } catch (e) {
       avisos.push(`${codigo}: ${e instanceof Error ? e.message : String(e)}`)
     }
@@ -275,29 +422,54 @@ export async function datosDeEjemplo(repo: Repo): Promise<string[]> {
   return avisos
 }
 
-async function avanzar(repo: Repo, o: OrdenCorte, ej: PasoEjemplo): Promise<void> {
+/**
+ * Saca `metros` de los rollos en orden (FIFO). Con `pasarseM` el último rollo usado se gasta completo y además
+ * queda en negativo por esa cantidad (el proveedor despachó menos de lo facturado), como pasa en la vida real.
+ */
+function repartirEnRollos(
+  rollos: RolloTela[], saldo: Map<string, number>, metros: number, pasarseM = 0,
+): { rolloId: string; metros: number }[] {
+  const r1 = (v: number) => Math.round(v * 10) / 10
+  const out: { rolloId: string; metros: number }[] = []
+  let falta = r1(metros)
+  for (const r of rollos) {
+    if (falta <= 0) break
+    const hay = saldo.get(r.id) ?? 0
+    if (hay <= 0.05) continue
+    const ultimo = falta <= hay
+    const saca = r1(ultimo ? (pasarseM > 0 ? hay + pasarseM : falta) : hay)
+    out.push({ rolloId: r.id, metros: saca })
+    saldo.set(r.id, r1(hay - saca))
+    falta = ultimo ? 0 : r1(falta - saca)
+  }
+  return out
+}
+
+/** Insumos que se entregan con el envío a un proceso (todo lo pendiente de la orden para ese proceso). */
+function insumosPara(o: OrdenCorte, proceso: Proceso, maestros: Maestros): InsumoEntregado[] {
+  return (o.insumosRequeridos ?? [])
+    .filter((x) => x.seEntregaEn === proceso && x.cantidad > 0)
+    .map((x) => {
+      const ins = maestros.insumos.find((i) => i.id === x.insumoId)
+      return { insumoId: x.insumoId, insumo: ins?.nombre ?? x.insumoId, detalle: ins?.color, cantidad: x.cantidad }
+    })
+}
+
+async function avanzar(repo: Repo, o: OrdenCorte, ej: PasoEjemplo, maestros: Maestros): Promise<void> {
   const orden = ['CORTE', 'EN_CONFECCION', 'EN_TINTORERIA', 'EN_GARRA', 'EN_ACABADOS', 'EN_CALIDAD', 'TERMINADO']
   const llega = (p: PasoEjemplo['hasta']) => orden.indexOf(ej.hasta) >= orden.indexOf(p)
   const d = [...ej.dias]
   const f = () => hace(Math.max(0, diasDesdeCorte(o) - (d.shift() ?? 0)))
   const garra = o.ruta.includes('GARRA')
-  const base = {
-    ordenCorteId: o.id, registradoPor: POR,
-  }
+  const base = { ordenCorteId: o.id, registradoPor: POR }
   if (!llega('EN_CONFECCION')) return
 
-  // Confección
+  // Confección: con el corte van los insumos de la ficha (cremalleras, etiquetas, instrucciones, garras).
   const envConf = lineas(o.curva)
   const fEnvConf = f()
   await repo.registrarRemision({
     ...base, tipo: 'ENVIO', proceso: 'CONFECCION', terceroId: o.sateliteId, fecha: fEnvConf,
-    fechaEstimadaRegreso: sumar(fEnvConf, 30), lineas: envConf,
-    insumos: [
-      ...cremalleras(envConf),
-      { insumo: 'Etiqueta de talla', cantidad: total(envConf) },
-      { insumo: 'Instrucciones de lavado', cantidad: total(envConf) },
-      { insumo: 'Garra', cantidad: total(envConf) },
-    ],
+    fechaEstimadaRegreso: sumar(fEnvConf, 30), lineas: envConf, insumos: insumosPara(o, 'CONFECCION', maestros),
   })
   if (!llega('EN_TINTORERIA')) return
   const recConf = recibo(envConf, 2, 3)
@@ -306,11 +478,9 @@ async function avanzar(repo: Repo, o: OrdenCorte, ej: PasoEjemplo): Promise<void
     cierraEnvio: true, observaciones: 'Faltaron 2 piezas: reclamar al taller.',
   })
 
-  // Tintorería: aquí se decide el tono.
+  // Tintorería: aquí se decide el tono (cualquier tono activo).
   // Lo que llega con defecto también sigue (se recibe marcado); lo que faltó no.
-  const envTin = conTonos(
-    recConf.map((l) => ({ talla: l.talla, base: l.base, cantidad: l.cantidad + (l.defecto ?? 0) })), ej.tonos ?? {},
-  )
+  const envTin = conTonos(recConf.map((l) => ({ talla: l.talla, cantidad: l.cantidad + (l.defecto ?? 0) })), ej.tonos ?? ['IN', 'ME'])
   const fEnvTin = f()
   await repo.registrarRemision({
     ...base, tipo: 'ENVIO', proceso: 'TINTORERIA', terceroId: 'tin-california', fecha: fEnvTin,
@@ -322,13 +492,12 @@ async function avanzar(repo: Repo, o: OrdenCorte, ej: PasoEjemplo): Promise<void
     ...base, tipo: 'RECIBO', proceso: 'TINTORERIA', terceroId: 'tin-california', fecha: f(), lineas: recTin, cierraEnvio: true,
   })
 
-  let previo = recTin
+  const previo = recTin
   if (garra) {
     const fEnvG = f()
     await repo.registrarRemision({
       ...base, tipo: 'ENVIO', proceso: 'GARRA', terceroId: o.sateliteId, fecha: fEnvG,
-      fechaEstimadaRegreso: sumar(fEnvG, 5), lineas: previo,
-      insumos: [{ insumo: 'Garra', cantidad: total(previo) }],
+      fechaEstimadaRegreso: sumar(fEnvG, 5), lineas: previo, insumos: insumosPara(o, 'GARRA', maestros),
     })
     await repo.registrarRemision({
       ...base, tipo: 'RECIBO', proceso: 'GARRA', terceroId: o.sateliteId, fecha: f(), lineas: previo, cierraEnvio: true,
@@ -336,11 +505,11 @@ async function avanzar(repo: Repo, o: OrdenCorte, ej: PasoEjemplo): Promise<void
   }
   if (!llega('EN_ACABADOS')) return
 
-  // Acabados
+  // Acabados: van el botón y el cartón.
   const fEnvA = f()
   await repo.registrarRemision({
     ...base, tipo: 'ENVIO', proceso: 'ACABADO', terceroId: 'acab-pendiente', fecha: fEnvA,
-    fechaEstimadaRegreso: sumar(fEnvA, 5), lineas: previo,
+    fechaEstimadaRegreso: sumar(fEnvA, 5), lineas: previo, insumos: insumosPara(o, 'ACABADO', maestros),
   })
   if (!llega('EN_CALIDAD')) return
   const recA = recibo(previo, 0, 0)
@@ -361,31 +530,13 @@ async function avanzar(repo: Repo, o: OrdenCorte, ej: PasoEjemplo): Promise<void
     revisadoPor: POR, observaciones: 'Ejemplo: 3 con costura torcida, 1 con mancha.',
   })
 
-  // Ingreso a bodega: primera y segunda (marcada).
+  // Ingreso a bodega: primera y segunda (marcada). Aquí se asignan los códigos de barras.
   const li: LineaIngreso[] = []
   for (const l of lc) {
     if (l.primera > 0) li.push({ talla: l.talla, tono: l.tono, cantidad: l.primera, calidad: 'PRIMERA' })
     if (l.segunda > 0) li.push({ talla: l.talla, tono: l.tono, cantidad: l.segunda, calidad: 'SEGUNDA' })
   }
   await repo.registrarIngreso({ ordenCorteId: o.id, fecha: f(), bodega: 'BODEGA', lineas: li, registradoPor: POR })
-}
-
-/** Cremallera 12 cm (tallas 06/08/10) o 15 cm (12 en adelante); azul si es índigo, negra si es negro. */
-function cremalleras(ls: LineaRemision[]): InsumoEntregado[] {
-  const m = new Map<string, InsumoEntregado>()
-  for (const l of ls) {
-    const insumo = ['06', '08', '10'].includes(l.talla) ? 'Cremallera 12 cm' : 'Cremallera 15 cm'
-    const detalle = l.base === 'NEGRO' ? 'Negra' : 'Azul'
-    const k = insumo + detalle
-    const x = m.get(k) ?? { insumo, detalle, cantidad: 0 }
-    x.cantidad += l.cantidad
-    m.set(k, x)
-  }
-  return [...m.values()]
-}
-
-function total(ls: LineaRemision[]): number {
-  return ls.reduce((s, l) => s + l.cantidad, 0)
 }
 
 function diasDesdeCorte(o: OrdenCorte): number {

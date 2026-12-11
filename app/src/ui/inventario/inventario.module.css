@@ -1,0 +1,88 @@
+/* Estilos del módulo de inventario y de etiquetas. Móvil primero. */
+
+.cabecera { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 12px; margin-bottom: 12px }
+.acciones { display: flex; flex-wrap: wrap; gap: 8px; margin: 8px 0 12px }
+.acciones > a { text-decoration: none; display: inline-flex; align-items: center }
+
+/* Resumen arriba */
+.resumen { display: grid; grid-template-columns: repeat(auto-fit, minmax(140px, 1fr)); gap: 10px; margin-bottom: 12px }
+.dato { background: var(--panel); border: 1px solid var(--line); border-radius: 8px; padding: 10px 12px }
+.dato small { display: block; color: var(--muted); font-size: 13px }
+.dato b { font-size: 20px }
+.dato.alerta { border-color: var(--bad); background: var(--bad-soft); color: var(--bad) }
+
+/* Pestañas */
+.tabs { display: flex; gap: 4px; overflow-x: auto; margin-bottom: 12px; border-bottom: 2px solid var(--line) }
+.tab { border: none; background: none; padding: 10px 14px; min-height: 44px; cursor: pointer; font-weight: 600; color: var(--muted); white-space: nowrap; border-bottom: 3px solid transparent; margin-bottom: -2px }
+.tab.activa { color: var(--denim); border-bottom-color: var(--denim) }
+
+/* Listas de tarjetas (telas) */
+.lista { display: flex; flex-direction: column; gap: 8px }
+.fila {
+  display: grid; grid-template-columns: 1fr auto; gap: 2px 12px; align-items: center; width: 100%; text-align: left;
+  background: var(--panel); border: 1px solid var(--line); border-radius: 8px; padding: 12px 14px; cursor: pointer; min-height: 64px;
+}
+.fila:hover { border-color: var(--denim-2) }
+.fila.abierta { border-color: var(--denim-2); box-shadow: 0 0 0 2px var(--denim-2) inset }
+.fila.alertaFila { border-left: 5px solid var(--bad) }
+.filaDer { text-align: right }
+.grande { font-size: 20px; font-weight: 700 }
+.peq { font-size: 13px; color: var(--muted) }
+
+.rojo { color: var(--bad); font-weight: 700 }
+tr.rojoFila td { background: var(--bad-soft) }
+.ok { background: var(--ok-soft); color: var(--ok); padding: 10px 12px; border-radius: 6px }
+.aviso { background: var(--copper-soft); color: var(--copper); padding: 8px 12px; border-radius: 6px; font-size: 14px; margin: 8px 0 }
+
+/* Formularios */
+.grid2 { display: grid; grid-template-columns: repeat(auto-fit, minmax(150px, 1fr)); gap: 10px; margin-bottom: 10px }
+.filtros { display: grid; grid-template-columns: repeat(auto-fit, minmax(130px, 1fr)); gap: 8px; align-items: end; margin-bottom: 10px }
+.check { flex-direction: row; align-items: center; gap: 8px; min-height: 44px; color: var(--ink) }
+.check input { min-height: auto; width: 20px; height: 20px }
+.rollos { width: 100%; border-collapse: collapse }
+.rollos td { padding: 4px }
+.rollos input { width: 100%; font-size: 18px; text-align: right }
+.rollos .numFila { color: var(--muted); width: 28px; text-align: right }
+.quitar { border: none; background: none; color: var(--bad); font-size: 22px; min-width: 44px; min-height: 44px; cursor: pointer }
+.total { font-size: 18px; font-weight: 700; margin: 8px 0 }
+.formTitulo { margin: 0 0 10px; font-size: 20px }
+
+/* Confirmación grande */
+.confirmar { position: fixed; inset: 0; background: rgba(22, 33, 58, .55); display: flex; align-items: flex-end; justify-content: center; z-index: 50; padding: 12px }
+.confirmarCaja { background: var(--panel); border-radius: 12px; padding: 20px; width: 100%; max-width: 520px; display: flex; flex-direction: column; gap: 12px; max-height: 90vh; overflow-y: auto }
+.confirmarTexto { font-size: 21px; line-height: 1.35; margin: 0 }
+.verde { background: var(--ok); border-color: var(--ok); color: #fff; font-size: 20px; min-height: 56px }
+@media (min-width: 700px) { .confirmar { align-items: center } }
+
+/* Etiquetas: lista de items */
+.item { display: grid; grid-template-columns: 1fr 90px 44px; gap: 8px; align-items: center; padding: 8px 0; border-bottom: 1px solid var(--line) }
+.item:last-child { border-bottom: none }
+.item input { text-align: right; font-size: 18px; width: 100% }
+.config { display: grid; grid-template-columns: repeat(auto-fit, minmax(120px, 1fr)); gap: 8px }
+.instruccion { font-size: 14px; background: var(--zero); border-radius: 6px; padding: 10px 12px; margin: 8px 0 0 }
+.instruccion code { background: #fff; padding: 1px 4px; border-radius: 4px; word-break: break-all }
+
+/* Vista previa de etiquetas (en pantalla) */
+.previa { display: flex; flex-direction: column; gap: 10px; align-items: flex-start; overflow-x: auto; padding: 8px; background: #d9dee8; border-radius: 8px }
+.previaFila { display: flex; flex: none }
+.etiqueta {
+  background: #fff; color: #000; overflow: hidden; position: relative; flex: none;
+  font-family: Arial, Helvetica, sans-serif; display: flex; flex-direction: column; box-shadow: 0 1px 3px rgba(0,0,0,.25)
+}
+.etiquetaVacia { background: transparent; box-shadow: none }
+.lineaSup { display: flex; justify-content: space-between; align-items: baseline; white-space: nowrap }
+.marca { font-weight: 900 }
+.titulo { font-weight: 800; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; line-height: 1.05 }
+.sub { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; line-height: 1.1 }
+.barras { display: block; margin: 0 auto }
+.numero { text-align: center; letter-spacing: .05em; line-height: 1 }
+.pie { display: flex; justify-content: space-between; font-weight: 700; white-space: nowrap; line-height: 1.05 }
+
+/* Área que solo existe al imprimir */
+.imprimir { display: none }
+@media print {
+  .imprimir { display: block }
+  .filaImp { display: flex; break-after: page; page-break-after: always; overflow: hidden }
+  .filaImp:last-child { break-after: auto; page-break-after: auto }
+  .etiqueta { box-shadow: none }
+}

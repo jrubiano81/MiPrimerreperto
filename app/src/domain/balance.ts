@@ -1,11 +1,11 @@
 import type {
-  BalanceLote, Tercero, CurvaPorBase, IngresoBodega, InspeccionCalidad, OrdenCorte, Remision, Fecha,
+  BalanceLote, Tercero, Curva, IngresoBodega, InspeccionCalidad, OrdenCorte, Remision, Fecha,
 } from './types'
-import { calcularBalance, totalCurvaPorBase } from './motor'
+import { calcularBalance, sumaCurva } from './motor'
 
-/** Total de prendas de una curva por base. */
-export function totalCurva(curva: CurvaPorBase): number {
-  return totalCurvaPorBase(curva)
+/** Total de prendas de una curva por talla. */
+export function totalCurva(curva: Curva): number {
+  return sumaCurva(curva)
 }
 
 /**

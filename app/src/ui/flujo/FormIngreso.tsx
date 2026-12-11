@@ -68,7 +68,9 @@ export default function FormIngreso(props: { ctx: Ctx; onGuardado: (r: Resultado
           </label>
           <label>Fecha de ingreso<input type="date" value={fecha} onChange={(e) => setFecha(e.target.value || hoy())} /></label>
         </div>
-        <p className="muted" style={{ margin: '8px 0 0' }}>Ya viene lleno con todo lo revisado que falta por ingresar.</p>
+        <p className="muted" style={{ margin: '8px 0 0' }}>
+          Ya viene lleno con todo lo revisado que falta por ingresar. Al guardar, cada SKU nuevo recibe su código de barras.
+        </p>
       </div>
 
       {tonos.map((k) => (
@@ -82,7 +84,8 @@ export default function FormIngreso(props: { ctx: Ctx; onGuardado: (r: Resultado
                   <tr key={t}>
                     <th scope="row">
                       <span className="codigo" style={{ fontSize: 15 }}>{sku(t, k)}</span>
-                      <br /><span className="muted">Talla {t} · hay {get(pendP, k, t)} + {get(pendS, k, t)}</span>
+                      <br /><span className="muted">Talla {t} · hay {get(pendP, k, t)} 1ra + {get(pendS, k, t)} 2da</span>
+                      {get(pendS, k, t) + get(seg, k, t) > 0 && <><br /><span className="muted">2da: {sku(t, k)}-2DA</span></>}
                     </th>
                     <td className="n"><NumInput value={get(prim, k, t)} max={get(pendP, k, t)} label={`Primera ${k} talla ${t}`} onChange={(n) => set(prim, setPrim, k, t, n)} /></td>
                     <td className="n"><NumInput value={get(seg, k, t)} max={get(pendS, k, t)} label={`Segunda ${k} talla ${t}`} onChange={(n) => set(seg, setSeg, k, t, n)} /></td>

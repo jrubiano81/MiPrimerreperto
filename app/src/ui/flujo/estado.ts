@@ -6,18 +6,14 @@
  */
 import { balanceLote } from '../../domain/balance'
 import type {
-  AvanceProceso, Base, BalanceLote, Curva, IngresoBodega, InspeccionCalidad, Maestros, OrdenCorte, Proceso,
+  AvanceProceso, BalanceLote, Curva, IngresoBodega, InspeccionCalidad, Maestros, OrdenCorte, Proceso,
   Referencia, Remision, Talla, Tercero,
 } from '../../domain/types'
-import { NOMBRE_BASE } from '../format'
 
-/** Clave de una fila: base + tono (tono vacío antes de tintorería). */
+/** Clave de una fila: el tono ('' antes de tintorería). Desde v2 no hay bases: la curva es solo por talla. */
 export type Clave = string
-export const clave = (base: Base, tono?: string): Clave => `${base}|${tono ?? ''}`
-export const deClave = (k: Clave): { base: Base; tono?: string } => {
-  const [b, t] = k.split('|')
-  return { base: b as Base, tono: t || undefined }
-}
+export const clave = (tono?: string): Clave => tono ?? ''
+export const deClave = (k: Clave): { tono?: string } => ({ tono: k || undefined })
 export type Mapa = Record<Clave, Curva>
 
 export const sumaCurva = (c: Curva | undefined) => Object.values(c ?? {}).reduce((s, n) => s + (n || 0), 0)
@@ -42,16 +38,16 @@ function restar(a: Mapa, b: Mapa): Mapa {
   for (const [k, c] of Object.entries(b)) for (const [t, n] of Object.entries(c)) add(r, k, t, -n)
   return limpiar(r)
 }
-/** Junta tonos de una misma base (para comparar con lo que va a tintorería). */
-function porBase(m: Mapa): Mapa {
+/** Junta todos los tonos en una sola fila '' (lo que va a tintorería se reparte de nuevo en tonos). */
+function sinTono(m: Mapa): Mapa {
   const r: Mapa = {}
-  for (const [k, c] of Object.entries(m)) for (const [t, n] of Object.entries(c)) add(r, clave(deClave(k).base), t, n)
+  for (const c of Object.values(m)) for (const [t, n] of Object.entries(c)) add(r, '', t, n)
   return r
 }
 
 export interface EstadoProceso {
   proceso: Proceso
-  /** Lo disponible para mandar a este proceso, por fila y talla. En TINTORERIA las filas son solo base. */
+  /** Lo disponible para mandar a este proceso, por fila y talla. En TINTORERIA hay una sola fila '' (sin tono). */
   disponible: Mapa
   /** Lo que tiene cada tercero de este proceso, por fila y talla. */
   enPoder: Record<string, Mapa>
@@ -89,9 +85,7 @@ export function estadoLote(
   const propias = remisiones.filter((r) => r.ordenCorteId === orden.id).sort((a, b) => (a.fecha !== b.fecha ? (a.fecha < b.fecha ? -1 : 1) : a.numero - b.numero))
   const procesos: EstadoProceso[] = []
   let anterior: Mapa = {}
-  for (const b of Object.keys(orden.curva) as Base[]) {
-    for (const [t, n] of Object.entries(orden.curva[b] ?? {})) add(anterior, clave(b), t, n)
-  }
+  for (const [t, n] of Object.entries(orden.curva ?? {})) if (typeof n === 'number') add(anterior, '', t, n)
   for (const proceso of orden.ruta) {
     const rem = propias.filter((r) => r.proceso === proceso)
     const enviado: Mapa = {}, buenas: Mapa = {}, defecto: Mapa = {}, salida: Mapa = {}
@@ -103,7 +97,7 @@ export function estadoLote(
       if (!terceros.includes(r.terceroId)) terceros.push(r.terceroId)
       const poder = (enPoder[r.terceroId] ??= {})
       for (const l of r.lineas) {
-        const k = clave(l.base, l.tono)
+        const k = clave(l.tono)
         if (r.tipo === 'ENVIO') {
           add(enviado, k, l.talla, l.cantidad)
           add(poder, k, l.talla, l.cantidad)
@@ -129,7 +123,7 @@ export function estadoLote(
       }
     }
     for (const id of Object.keys(enPoder)) enPoder[id] = limpiar(enPoder[id])
-    const disponible = proceso === 'TINTORERIA' ? restar(porBase(anterior), porBase(enviado)) : restar(anterior, enviado)
+    const disponible = proceso === 'TINTORERIA' ? restar(sinTono(anterior), sinTono(enviado)) : restar(anterior, enviado)
     procesos.push({
       proceso, disponible, enPoder, faltante, salida, enviado, recibidoBuenas: buenas, recibidoDefecto: defecto,
       terceros, primeraFechaEnvio, ultimaFechaRecibo, fechaEstimadaRegreso,
@@ -188,8 +182,7 @@ export function balanceSeguro(
     )
     return { balance: b, deDomain: true }
   } catch {
-    let cortado = 0
-    for (const c of Object.values(orden.curva)) cortado += sumaCurva(c)
+    const cortado = sumaCurva(orden.curva)
     const procesos: AvanceProceso[] = est.procesos.map((p) => {
       const enPoder = Object.values(p.enPoder).reduce((s, m) => s + sumaMapa(m), 0)
       const faltante = Object.values(p.faltante).reduce((s, m) => s + sumaMapa(m), 0)
@@ -233,16 +226,14 @@ export function balanceSeguro(
 export const nombreTercero = (m: Maestros, id?: string) => m.terceros.find((t) => t.id === id)?.nombre ?? (id ? '¿?' : '—')
 export const tercero = (m: Maestros, id?: string): Tercero | undefined => m.terceros.find((t) => t.id === id)
 export const nombreTono = (m: Maestros, cod: string) =>
-  !cod ? 'Sin tono' : m.tonos.find((t) => t.cod === cod)?.nombre ?? (NOMBRE_BASE as Record<string, string>)[cod] ?? cod
-export const etiquetaClave = (m: Maestros, k: Clave) => {
-  const { base, tono } = deClave(k)
-  return tono ? `${NOMBRE_BASE[base]} · ${nombreTono(m, tono)}` : NOMBRE_BASE[base]
-}
+  !cod ? 'Sin tono' : m.tonos.find((t) => t.cod === cod)?.nombre ?? cod
+/** Nombre de una fila de curva: el tono (con su código) o 'Piezas' antes de tintorería. */
+export const etiquetaClave = (m: Maestros, k: Clave) => (k ? `${nombreTono(m, k)} (${k})` : 'Piezas')
 
 export function tallasDe(orden: OrdenCorte, ref?: Referencia): Talla[] {
   if (ref?.tallas.length) return ref.tallas
   const s = new Set<string>()
-  for (const c of Object.values(orden.curva)) for (const t of Object.keys(c ?? {})) s.add(t)
+  for (const t of Object.keys(orden.curva ?? {})) s.add(t)
   return [...s].sort()
 }
 

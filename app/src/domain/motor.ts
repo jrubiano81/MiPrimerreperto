@@ -2,17 +2,15 @@
  * Motor interno del dominio (no se exporta desde index.ts).
  *
  * Lleva la "cuenta corriente" de cada lote con cada tercero por proceso y por clave
- * (talla + base [+ tono]) y calcula el balance completo del lote. Lo usan balance,
+ * (talla [+ tono]) y calcula el balance completo del lote. Lo usan balance,
  * validaciones, liquidación, reportes y costos para que todos cuenten igual.
  */
 import type {
-  AvanceProceso, Base, BalanceLote, CurvaPorBase, EstadoLote, Fecha, IngresoBodega,
+  AvanceProceso, BalanceLote, Curva, EstadoLote, Fecha, IngresoBodega,
   InspeccionCalidad, LineaRemision, OrdenCorte, Proceso, Remision, Tercero, TipoTercero, Tono,
 } from './types'
 
 // ---------- Nombres para mensajes ----------
-
-export const NOMBRE_BASE: Record<Base, string> = { INDIGO: 'Índigo', NEGRO: 'Negro', APT: 'APT' }
 
 export const NOMBRE_PROCESO: Record<Proceso, string> = {
   CONFECCION: 'confección',
@@ -69,30 +67,29 @@ export function num(n: unknown): number {
 // ---------- Claves ----------
 
 /**
- * TB  = talla + base (antes de tintorería el tono no importa).
- * TBT = talla + base + tono (de tintorería en adelante).
+ * T  = solo talla (antes de tintorería el tono no importa).
+ * TT = talla + tono (de tintorería en adelante).
  */
-export type Granularidad = 'TB' | 'TBT'
+export type Granularidad = 'T' | 'TT'
 
 const SEP = '|'
 
-export function clave(talla: string, base: Base, tono?: string): string {
-  return [talla, base, tono ?? ''].join(SEP)
+export function clave(talla: string, tono?: string): string {
+  return `${talla}${SEP}${tono ?? ''}`
 }
 
-export function partesClave(k: string): { talla: string; base: Base; tono: string } {
-  const [talla, base, tono] = k.split(SEP)
-  return { talla, base: base as Base, tono: tono ?? '' }
+export function partesClave(k: string): { talla: string; tono: string } {
+  const [talla, tono] = k.split(SEP)
+  return { talla, tono: tono ?? '' }
 }
 
 export function proyectar(k: string, g: Granularidad): string {
-  if (g === 'TBT') return k
-  const { talla, base } = partesClave(k)
-  return clave(talla, base)
+  if (g === 'TT') return k
+  return clave(partesClave(k).talla)
 }
 
 export function claveLinea(l: LineaRemision, g: Granularidad): string {
-  return proyectar(clave(l.talla, l.base, l.tono || undefined), g)
+  return proyectar(clave(l.talla, l.tono || undefined), g)
 }
 
 /** Clave de calidad e ingreso: talla + tono. */
@@ -114,20 +111,20 @@ export function fisico(l: LineaRemision): number {
 export function granularidadCuenta(ruta: readonly Proceso[], proceso: Proceso): Granularidad {
   const iT = ruta.indexOf('TINTORERIA')
   const iP = ruta.indexOf(proceso)
-  if (iP < 0) return proceso === 'CONFECCION' ? 'TB' : 'TBT'
-  return iT >= 0 && iT <= iP ? 'TBT' : 'TB'
+  if (iP < 0) return proceso === 'CONFECCION' ? 'T' : 'TT'
+  return iT >= 0 && iT <= iP ? 'TT' : 'T'
 }
 
 /** Granularidad con que se mide lo disponible para enviar a un proceso. */
 export function granularidadDisponible(ruta: readonly Proceso[], proceso: Proceso): Granularidad {
   const iT = ruta.indexOf('TINTORERIA')
   const iP = ruta.indexOf(proceso)
-  return iT >= 0 && iP >= 0 && iT < iP ? 'TBT' : 'TB'
+  return iT >= 0 && iP >= 0 && iT < iP ? 'TT' : 'T'
 }
 
 /** ¿Las líneas de este proceso deben traer tono? (envío a tintorería en adelante). */
 export function exigeTono(ruta: readonly Proceso[], proceso: Proceso): boolean {
-  return ruta.includes(proceso) && granularidadCuenta(ruta, proceso) === 'TBT'
+  return ruta.includes(proceso) && granularidadCuenta(ruta, proceso) === 'TT'
 }
 
 // ---------- Mapas ----------
@@ -144,12 +141,10 @@ export function totalConteo(m: Conteo, soloPositivos = false): number {
   return t
 }
 
-export function totalCurvaPorBase(curva: CurvaPorBase): number {
+/** Total de piezas de una curva por talla (lo que no sea número cuenta 0). */
+export function sumaCurva(curva: Curva | undefined | null): number {
   let t = 0
-  for (const c of Object.values(curva)) {
-    if (!c) continue
-    for (const q of Object.values(c)) t += num(q)
-  }
+  for (const q of Object.values(curva ?? {})) t += num(q)
   return t
 }
 
@@ -160,11 +155,10 @@ export function nombreTono(cod: string, tonos?: Tono[]): string {
   return t ? `${t.nombre} (${t.cod})` : cod
 }
 
-/** "Talla 10 Índigo" o "Talla 10 Índigo Industrial (IN)". */
+/** "Talla 10" o "Talla 10 Industrial (IN)". */
 export function etiquetaClave(k: string, tonos?: Tono[]): string {
-  const { talla, base, tono } = partesClave(k)
-  const b = NOMBRE_BASE[base] ?? base
-  return tono ? `Talla ${talla} ${b} ${nombreTono(tono, tonos)}` : `Talla ${talla} ${b}`
+  const { talla, tono } = partesClave(k)
+  return tono ? `Talla ${talla} ${nombreTono(tono, tonos)}` : `Talla ${talla}`
 }
 
 // ---------- Cuentas por tercero ----------
@@ -281,10 +275,7 @@ export function disponiblePara(orden: OrdenCorte, cuentas: Cuenta[], proceso: Pr
   if (i < 0) return m
   const g = granularidadDisponible(orden.ruta, proceso)
   if (i === 0) {
-    for (const [base, curva] of Object.entries(orden.curva) as [Base, Record<string, number> | undefined][]) {
-      if (!curva) continue
-      for (const [talla, q] of Object.entries(curva)) sumar(m, clave(talla, base), num(q))
-    }
+    for (const [talla, q] of Object.entries(orden.curva ?? {})) sumar(m, clave(talla), num(q))
   } else {
     const anterior = orden.ruta[i - 1]
     for (const c of cuentas) {
@@ -306,10 +297,7 @@ export function llegadoACalidad(orden: OrdenCorte, cuentas: Cuenta[]): Conteo {
   const m: Conteo = new Map()
   const ultimo = orden.ruta[orden.ruta.length - 1]
   if (!ultimo) {
-    for (const curva of Object.values(orden.curva)) {
-      if (!curva) continue
-      for (const [talla, q] of Object.entries(curva)) sumar(m, claveCalidad(talla, ''), num(q))
-    }
+    for (const [talla, q] of Object.entries(orden.curva ?? {})) sumar(m, claveCalidad(talla, ''), num(q))
     return m
   }
   for (const c of cuentas) {
@@ -374,7 +362,7 @@ export function calcularBalance(
   terceros?: Tercero[],
 ): BalanceDetallado {
   const { cuentas, cierres } = cuentasDeOrden(orden, remisiones)
-  const cortado = totalCurvaPorBase(orden.curva)
+  const cortado = sumaCurva(orden.curva)
 
   const procesos: AvanceProceso[] = orden.ruta.map((proceso) => {
     const cs = cuentas.filter((c) => c.proceso === proceso)
