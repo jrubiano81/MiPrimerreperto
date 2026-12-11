@@ -10,13 +10,14 @@
  *
  * Este archivo es el contrato entre módulos. Solo se agregan campos/tipos; no se renombra
  * ni se borra nada sin acordarlo en PLAN.md.
+ *
+ * v2 (dic 2026): se QUITARON las bases Índigo/Negro/APT. La curva es solo por talla; el color de partida
+ * lo da la tela elegida y el tono sale en tintorería (cualquier tono activo). Se agregan inventario de
+ * telas (por rollo, con ancho medido) e insumos, ficha técnica de la referencia (qué insumos lleva y en
+ * qué tallas/telas) y códigos de barras Code 128 para el producto terminado.
  */
 
 // ---------- Básicos ----------
-
-/** Base de tela con la que se corta. El jean NUNCA se corta en color: el tono sale en tintorería. */
-export type Base = 'INDIGO' | 'NEGRO' | 'APT'
-export const BASES: readonly Base[] = ['INDIGO', 'NEGRO', 'APT'] as const
 
 export type Categoria = 'PT' | 'FA' | 'SH' | 'CH' // Pantalón, Falda, Short, Chaqueta
 
@@ -43,9 +44,6 @@ export type Talla = string
 
 /** Cantidades por talla. Ej: { '06': 10, '08': 20 } */
 export type Curva = Record<Talla, number>
-
-/** Cantidades por base y por talla (un mismo corte puede llevar índigo y negro). */
-export type CurvaPorBase = Partial<Record<Base, Curva>>
 
 /** Fecha ISO 'YYYY-MM-DD'. */
 export type Fecha = string
@@ -74,6 +72,20 @@ export interface Tercero {
   notas?: string
 }
 
+/**
+ * Línea de la ficha técnica: un insumo que lleva cada prenda de la referencia.
+ * Ej. cremallera azul 12 cm, 1 por prenda, solo tallas 06/08/10 y solo si se corta en tela azul.
+ */
+export interface LineaFicha {
+  insumoId: string
+  /** Cantidad por prenda (puede ser decimal, ej. 0,05 conos de hilo). */
+  cantidad: number
+  /** Solo en estas tallas. Vacío o sin definir = todas las tallas. */
+  tallas?: Talla[]
+  /** Solo cuando el corte se hace en estas telas (ej. cremallera negra solo con telas negras). Vacío = cualquier tela. */
+  telaIds?: string[]
+}
+
 export interface Referencia {
   cod: string // 'SK', 'AC', 'PL'…
   nombre: string
@@ -81,28 +93,71 @@ export interface Referencia {
   tallas: Talla[]
   /** Metros de tela por prenda (estándar). */
   consumoTelaM?: number
+  /** Ancho de tela con el que se midió el consumo estándar (para ajustar si el rollo es más angosto/ancho). */
+  anchoConsumoM?: number
+  /** Telas en que se corta normalmente esta referencia (sugeridas en la orden de corte). */
+  telaIds?: string[]
+  /** Ficha técnica: insumos por prenda. De aquí salen solas las cremalleras, botones, etiquetas… de cada orden. */
+  ficha?: LineaFicha[]
   precioMayor: COP
   precioDetal: COP
   activo: boolean
 }
 
-/** Tono / color final (sale de tintorería). */
+/** Tono / color final (sale de tintorería). Cualquier tono activo se puede sacar de cualquier tela. */
 export interface Tono {
   cod: string // 'NG','GR','IN','MO','ME','MC','FM','FB','FV','GF','VE','FA2'
   nombre: string
-  /** Bases desde las que se puede obtener este tono. */
-  bases: Base[]
   proceso?: string // 'Stone wash moderado', 'Bleach + tintura marrón'…
   costoEstimado?: COP
+  /** Si es false no aparece para mandar a tintorería (default true). */
+  activo?: boolean
 }
 
 export interface Tela {
   id: string
   nombre: string // 'Magnun Azul 12.75Onz'
-  base: Base
+  /** Color de la tela tal como llega del proveedor (texto libre: 'Azul', 'Negra', 'Cruda'). */
+  color?: string
+  /** Ancho nominal del proveedor. El ancho REAL sale del promedio de los rollos en bodega. */
   anchoM?: number
   precioMetro?: COP
   proveedor?: string
+  composicion?: string // '99% algodón 1% spandex'
+  /** Alerta cuando quedan menos metros que esto. */
+  stockMinimoM?: number
+  activo: boolean
+}
+
+export type TipoInsumo =
+  | 'CREMALLERA'
+  | 'BOTON'
+  | 'REMACHE'
+  | 'ETIQUETA_TALLA'
+  | 'MARQUILLA'
+  | 'INSTRUCCION_LAVADO'
+  | 'GARRA'
+  | 'CARTON'
+  | 'BOLSA'
+  | 'HILO'
+  | 'OTRO'
+
+export interface Insumo {
+  id: string // 'CRE-AZ-12'
+  nombre: string // 'Cremallera azul 12 cm'
+  tipo: TipoInsumo
+  color?: string // 'Azul', 'Negra'
+  largoCm?: number // 10, 12, 15
+  unidad: 'und' | 'm' | 'cono' | 'kg'
+  costoUnitario?: COP
+  proveedor?: string
+  /** Alerta cuando el stock baja de aquí. */
+  stockMinimo?: number
+  /**
+   * A quién se le entrega con el lote: CONFECCION = al satélite con el corte (cremallera, etiqueta de talla…),
+   * ACABADO = al taller de acabados (botón, cartón…). Sin definir = CONFECCION.
+   */
+  seEntregaEn?: Proceso
   activo: boolean
 }
 
@@ -111,6 +166,7 @@ export interface Maestros {
   referencias: Referencia[]
   tonos: Tono[]
   telas: Tela[]
+  insumos: Insumo[]
 }
 
 // ---------- Orden de corte (= lote) ----------
@@ -131,6 +187,20 @@ export interface Trazo {
   balaca?: boolean
 }
 
+/** Tela sacada de un rollo para una orden de corte. */
+export interface ConsumoRollo {
+  rolloId: string
+  metros: number
+}
+
+/** Insumo que necesita una orden según la ficha técnica (lo calcula domain/ficha.ts). */
+export interface InsumoRequerido {
+  insumoId: string
+  cantidad: number
+  /** A quién se entrega (copiado del insumo). */
+  seEntregaEn: Proceso
+}
+
 export interface OrdenCorte {
   id: string
   /** Consecutivo global de órdenes de corte (1, 2, 3…). */
@@ -145,12 +215,16 @@ export interface OrdenCorte {
   coleccion?: string
   mercado?: string
   descripcion?: string
-  /** Lo que se cortó, por base y talla. */
-  curva: CurvaPorBase
+  /** Lo que se cortó, por talla. */
+  curva: Curva
   telaId?: string
-  /** Tela usada por base. */
-  telaUsada: Partial<Record<Base, number>>
+  /** Tela usada en total (en `unidadTela`). Si se descontó por rollos, es la suma de `consumoTela`. */
+  telaUsada?: number
   unidadTela: 'm' | 'kg'
+  /** Rollos de los que salió la tela (descuenta del inventario de telas). */
+  consumoTela?: ConsumoRollo[]
+  /** Foto de lo que pedía la ficha técnica al crear la orden (insumos por talla ya calculados). */
+  insumosRequeridos?: InsumoRequerido[]
   trazo: Trazo
   fechaCorte?: Fecha
   /** Ruta de procesos que seguirá el lote. */
@@ -180,7 +254,6 @@ export type TipoRemision = 'ENVIO' | 'RECIBO'
 
 export interface LineaRemision {
   talla: Talla
-  base: Base
   /** Tono: obligatorio desde el envío a tintorería en adelante. */
   tono?: string
   /** ENVIO: piezas enviadas. RECIBO: piezas recibidas buenas. */
@@ -190,6 +263,8 @@ export interface LineaRemision {
 }
 
 export interface InsumoEntregado {
+  /** Id del insumo del inventario. Si viene, la entrega DESCUENTA del inventario de insumos. */
+  insumoId?: string
   insumo: string // 'Cremallera 12 cm', 'Etiqueta de talla', 'Garra'…
   detalle?: string // 'Azul', 'Negra'
   cantidad: number
@@ -281,8 +356,113 @@ export interface IngresoBodega {
 
 export type NuevoIngreso = Omit<IngresoBodega, 'id' | 'creadoEn'>
 
-/** SKU de inventario: CATEGORIA-REF-TALLA-TONO. Ej 'PT-SK-10-NG'. */
+/** SKU de inventario: CATEGORIA-REF-TALLA-TONO. Ej 'PT-SK-10-NG'. La segunda lleva '-2DA' al final. */
 export type Sku = string
+
+// ---------- Inventario de telas e insumos ----------
+
+/** Rollo de tela en bodega. Su saldo sale de los movimientos (no se guarda). */
+export interface RolloTela {
+  id: string
+  /** Código consecutivo para el rótulo del rollo: 'R0001'. Nunca se repite. */
+  codigo: string
+  telaId: string
+  fechaEntrada: Fecha
+  proveedor?: string
+  factura?: string
+  /** Partida/lote de tintura del proveedor (rollos de partidas distintas pueden variar de tono). */
+  partida?: string
+  /** Metros que dice el proveedor. */
+  metros: number
+  /** Ancho medido en bodega (m). Con esto se calcula el ancho promedio para el trazo. */
+  anchoM: number
+  costoMetro?: COP
+  creadoEn: FechaHora
+  registradoPor: string
+}
+
+export type NuevoRollo = Omit<RolloTela, 'id' | 'codigo' | 'creadoEn'>
+
+export type TipoMovMaterial =
+  | 'ENTRADA' // compra / inventario inicial (+)
+  | 'CONSUMO_CORTE' // tela que se gastó en una orden de corte (−)
+  | 'ENTREGA_TALLER' // insumos entregados a un satélite o taller con una remisión (−)
+  | 'DEVOLUCION' // el taller devuelve insumos que no usó (+)
+  | 'AJUSTE' // conteo físico, daño, pérdida (+ o −)
+
+/** Kardex de telas e insumos. El stock es la suma de los movimientos. */
+export interface MovimientoMaterial {
+  id: string
+  /** Consecutivo global de movimientos de material. */
+  numero: number
+  fecha: Fecha
+  tipo: TipoMovMaterial
+  material: 'TELA' | 'INSUMO'
+  /** telaId o insumoId. */
+  materialId: string
+  /** Solo telas: el rollo. */
+  rolloId?: string
+  /** Con signo: + entra, − sale. En la unidad del material (m de tela, und de insumo…). */
+  cantidad: number
+  costoUnitario?: COP
+  ordenCorteId?: string
+  remisionId?: string
+  terceroId?: string
+  /** Factura o documento soporte. */
+  documento?: string
+  observaciones?: string
+  registradoPor: string
+  creadoEn: FechaHora
+}
+
+export type NuevoMovimientoMaterial = Omit<MovimientoMaterial, 'id' | 'numero' | 'creadoEn'>
+
+/** Saldo de un material (lo calcula domain/materiales.ts). */
+export interface StockMaterial {
+  material: 'TELA' | 'INSUMO'
+  materialId: string
+  nombre: string
+  unidad: string
+  saldo: number
+  /** Comprometido por órdenes de corte que aún no han entregado el insumo al taller. */
+  comprometido: number
+  /** saldo − comprometido. */
+  disponible: number
+  stockMinimo?: number
+  bajoMinimo: boolean
+  /** Solo telas: promedio del ancho de los rollos con saldo, ponderado por metros. */
+  anchoPromedioM?: number
+  /** Solo telas: rollos con saldo > 0. */
+  rollosConSaldo?: number
+  valor: COP
+}
+
+// ---------- Códigos de barras del producto terminado ----------
+
+/**
+ * Código de barras de un SKU (Code 128). Numeración del catálogo: 77000000001, 77000000002…
+ * Se asigna SOLO la primera vez que el SKU entra a bodega y nunca cambia.
+ */
+export interface CodigoBarras {
+  sku: Sku
+  codigo: string
+  creadoEn: FechaHora
+}
+
+/** Primer número de la serie del catálogo. Los nuevos siguen después del mayor ya asignado. */
+export const PRIMER_CODIGO_BARRAS = 77000000001
+
+/** Saldo de producto terminado por SKU y bodega (lo calcula domain/inventario.ts). */
+export interface StockProducto {
+  sku: Sku
+  referenciaCod: string
+  talla: Talla
+  tono: string
+  calidad: 'PRIMERA' | 'SEGUNDA'
+  bodega: string
+  cantidad: number
+  codigoBarras?: string
+}
 
 // ---------- Resultados de cálculo (los produce src/domain) ----------
 

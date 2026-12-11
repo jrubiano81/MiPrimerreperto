@@ -10,9 +10,15 @@ confección (satélites), tintorería y acabados. Todo el texto de la app en esp
 1. Todo empieza en la **orden de corte**, y la orden nace con su **satélite** elegido.
 2. Cada satélite tiene su **consecutivo propio**: prefijo + 3 dígitos (WA001, WA002… WIG001…). Nunca se repite ni se
    reutiliza, ni si la orden se anula. Después de 999 sigue WA1000.
-3. Se corta en base **Índigo, Negro o APT**; el **tono** aparece en tintorería y con ese tono entra al inventario.
+3. **Ya NO hay bases** (Índigo/Negro/APT se quitaron en dic 2026). La curva es solo por talla; el color de partida lo
+   da la **tela** elegida y el **tono** se escoge en tintorería (cualquier tono activo). Con ese tono entra al inventario.
 4. Nunca se envía más de lo que hay ni se recibe más de lo que el tercero tiene. Lo que no vuelve es **faltante**.
-5. Solo la **primera** de calidad entra como inventario vendible; la segunda entra marcada como segunda.
+5. Solo la **primera** de calidad entra como inventario vendible; la segunda entra marcada como segunda (SKU con `-2DA`).
+6. Los insumos de cada orden (cremalleras azul/negra de 10/12/15 cm, botones, etiquetas…) salen de la **ficha técnica
+   de la referencia**, no se escriben a mano. La tela se descuenta por **rollo** (cada rollo tiene su ancho medido).
+7. El stock de telas e insumos es la suma del **kardex** (movimientos). Nunca se guarda un saldo suelto.
+8. Cada SKU recibe su **código de barras** (Code 128, serie 77000000001…) la primera vez que entra a bodega y nunca
+   cambia. Los 1056 del catálogo de Kondory se respetan (`data/codigosCatalogo.ts`).
 
 ## Arquitectura
 - `app/src/domain/` — reglas y cálculos PUROS (sin React, sin red). Todo probado con Vitest (`*.test.ts`).
@@ -26,12 +32,13 @@ confección (satélites), tintorería y acabados. Todo el texto de la app en esp
 ## Dueños de archivos (trabajo en paralelo: no edites archivos de otro dueño)
 | Dueño | Archivos |
 |---|---|
-| director | `ui/components/CurvaGrid.tsx`, `App.tsx`, `main.tsx`, `index.css`, `domain/types.ts`, `data/repo.ts`, `data/index.ts`, `ui/hooks.ts`, `ui/format.ts`, `PLAN.md`, `CLAUDE.md` |
+| director | `ui/components/CurvaGrid.tsx`, `data/codigosCatalogo.ts`, `App.tsx`, `main.tsx`, `index.css`, `domain/types.ts`, `data/repo.ts`, `data/index.ts`, `ui/hooks.ts`, `ui/format.ts`, `PLAN.md`, `CLAUDE.md` |
 | dominio | `domain/*.ts` (menos `types.ts`) y sus pruebas |
 | nube | `supabase/**`, `data/supabaseRepo.ts`, `docs/despliegue.md` |
-| cortes | `data/localRepo.ts`, `data/seed.ts`, `ui/pages/{Cortes,NuevaOrden,ImprimirOrden,Maestros}.tsx` |
+| cortes | `data/localRepo.ts`, `data/seed.ts`, `ui/pages/{Cortes,NuevaOrden,ImprimirOrden,Maestros,Referencias}.tsx`, `ui/cortes/**` |
 | flujo | `ui/pages/{Lote,Registrar}.tsx`, `ui/flujo/**` |
 | reportes | `ui/pages/{Tablero,Satelites,Reportes,Pagos}.tsx`, `ui/reportes/**` |
+| inventario | `ui/pages/{Inventario,Etiquetas}.tsx`, `ui/inventario/**` |
 
 Si necesitas un cambio en un archivo ajeno (por ejemplo un campo nuevo en `types.ts`), NO lo hagas: déjalo escrito
 en tu informe final como "Pedido al director".

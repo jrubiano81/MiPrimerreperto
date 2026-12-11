@@ -13,7 +13,11 @@ import Pendiente from './ui/pages/Pendiente'
  *  /satelites             Tablero de satélites           → ui/pages/Satelites.tsx      (reportes)
  *  /reportes              Cortes por satélite, tintorería→ ui/pages/Reportes.tsx       (reportes)
  *  /pagos                 Liquidación a terceros         → ui/pages/Pagos.tsx          (reportes)
- *  /maestros              Satélites, tintorerías, refs…  → ui/pages/Maestros.tsx       (cortes)
+ *  /maestros              Satélites, tintorerías, tonos… → ui/pages/Maestros.tsx       (cortes)
+ *  /referencias           Referencias + ficha técnica    → ui/pages/Referencias.tsx    (cortes)
+ *  /inventario            Telas, insumos, producto term. → ui/pages/Inventario.tsx     (inventario)
+ *  /etiquetas             Etiquetas con código de barras→ ui/pages/Etiquetas.tsx      (inventario)
+ *                         (?ingreso=<id> | ?lote=<id> | ?rollos=<id,id>)
  */
 const p = (f: () => Promise<{ default: React.ComponentType }>) => lazy(f)
 const paginas = import.meta.glob('./ui/pages/*.tsx')
@@ -25,7 +29,8 @@ const pagina = (nombre: string, titulo: string) => {
 
 const MENU: [string, string][] = [
   ['/', 'Tablero'], ['/cortes', 'Cortes'], ['/satelites', 'Satélites'], ['/reportes', 'Reportes'],
-  ['/pagos', 'Pagos'], ['/maestros', 'Maestros'],
+  ['/inventario', 'Inventario'], ['/etiquetas', 'Etiquetas'], ['/pagos', 'Pagos'], ['/referencias', 'Referencias'],
+  ['/maestros', 'Maestros'],
 ]
 
 export default function App() {
@@ -49,6 +54,9 @@ export default function App() {
               <Route path="/reportes" element={pagina('Reportes', 'Reportes')} />
               <Route path="/pagos" element={pagina('Pagos', 'Pagos a terceros')} />
               <Route path="/maestros" element={pagina('Maestros', 'Maestros')} />
+              <Route path="/referencias" element={pagina('Referencias', 'Referencias')} />
+              <Route path="/inventario" element={pagina('Inventario', 'Inventario')} />
+              <Route path="/etiquetas" element={pagina('Etiquetas', 'Etiquetas')} />
               <Route path="*" element={<Pendiente titulo="No encontrado" />} />
             </Routes>
           </Suspense>

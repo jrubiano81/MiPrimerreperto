@@ -7,13 +7,17 @@ propio consecutivo (WA001, WIG001…), que es el código con el que se identific
 ## Flujo que controla el sistema
 
 ```
-ORDEN DE CORTE (sede) ── elige satélite → código WA014
-   │  curva por talla y base (Índigo / Negro / APT), tela usada, trazo
+FICHA TÉCNICA de la referencia  → qué insumos lleva cada prenda (cremallera azul/negra 10/12/15 cm por talla…)
+INVENTARIO de tela por ROLLO     → cada rollo con su ancho medido → ancho promedio para el trazo
    ▼
-ENVÍO a CONFECCIÓN (satélite)  → insumos entregados (cremalleras, etiquetas, garras)
+ORDEN DE CORTE (sede) ── elige satélite → código WA014
+   │  curva por talla, tela, ancho promedio, metros estimados, insumos calculados solos
+   │  tela usada por rollo → se descuenta del inventario
+   ▼
+ENVÍO a CONFECCIÓN (satélite)  → insumos propuestos por la ficha → se descuentan del inventario
 RECIBO de confección           → buenas / defecto / faltante
    ▼
-ENVÍO a TINTORERÍA             → aquí se decide el TONO por talla (desde índigo 9 tonos, desde negro 3)
+ENVÍO a TINTORERÍA             → aquí se decide el TONO por talla (cualquier tono activo)
 RECIBO de tintorería
    ▼
 [GARRA en satélite — opcional]
@@ -23,7 +27,9 @@ RECIBO de acabados
    ▼
 CALIDAD (sede)                 → 1ra / 2da con motivo y responsable
    ▼
-INGRESO A BODEGA               → SKU CAT-REF-TALLA-TONO (PT-SK-10-NG)
+INGRESO A BODEGA               → SKU CAT-REF-TALLA-TONO (PT-SK-10-NG; segunda -2DA)
+   ▼                              → código de barras Code 128 automático (77000000001…)
+ETIQUETAS para la TSC          → impresión directa (driver) o archivo TSPL (.prn)
 ```
 
 ## Fases
@@ -32,8 +38,9 @@ INGRESO A BODEGA               → SKU CAT-REF-TALLA-TONO (PT-SK-10-NG)
 |---|---|---|
 | 1. Producción (piloto local) | Maestros (satélites con prefijo, tintorerías, acabados, referencias, tonos, telas); orden de corte con consecutivo por satélite; envíos y recibos por etapa con validaciones; calidad; ingreso a bodega; tablero por satélite; reportes (cortes por satélite, tintorería primarios/secundarios); liquidación a terceros; impresión de orden y rótulo de lote | Listo para piloto (modo local) |
 | 2. Nube y usuarios | Base de datos Supabase, consecutivo atómico en SQL, roles (admin, corte, bodega, vendedor), despliegue web, copia de seguridad | Base de datos lista y probada; falta pantalla de ingreso con usuario y crear la cuenta en Supabase |
-| 3. Inventario y ventas | Unir con el "DF ERP" actual: stock por sitio, POS móvil en el Madrugón con lector por cámara, comprobante por WhatsApp, códigos de barras | Siguiente |
-| 4. Insumos y costos | Kardex de tela e insumos, consumo real vs estándar, costo real por lote vs estándar, margen por referencia | Después |
+| 1b. Referencias e inventario de materiales | Se quitan las bases. Ficha técnica por referencia; inventario de telas por rollo (ancho promedio) e insumos con kardex; insumos de cada orden calculados solos y descontados al entregar; eficiencia de corte; producto terminado por SKU y bodega; códigos de barras automáticos y etiquetas para la TSC | En construcción (dic 2026) |
+| 3. Ventas | POS móvil en el Madrugón con lector por cámara, comprobante por WhatsApp, traslados entre bodegas, precios por cantidad | Siguiente |
+| 4. Costos y margen | Costo real por lote vs estándar, margen por referencia, compras sugeridas | Después |
 
 ## Equipo de agentes (Fase 1 y 2)
 
@@ -44,28 +51,55 @@ INGRESO A BODEGA               → SKU CAT-REF-TALLA-TONO (PT-SK-10-NG)
 | nube | Esquema Supabase, función atómica del consecutivo, seguridad por rol, vistas de reportes, `SupabaseRepo`, guía de despliegue |
 | cortes | Capa local + semillas con datos reales, maestros, lista y nueva orden de corte, impresión de orden y rótulo |
 | flujo | Detalle del lote con línea de tiempo, formularios de envío/recibo/tintorería/calidad/ingreso |
-| reportes | Tablero de producción, tablero de satélites, reportes y pagos a terceros |
+| reportes | Tablero de producción, tablero de satélites, reportes y pagos a terceros, eficiencia de corte |
+| inventario | Inventario de telas por rollo, insumos, producto terminado, kardex, etiquetas con código de barras para la TSC |
 
 ## Decisiones tomadas (se pueden cambiar)
+- **Sin bases** (dic 2026): la curva es solo por talla; el color de partida lo da la tela; en tintorería se puede
+  escoger cualquier tono activo.
+- Los insumos salen de la ficha técnica de la referencia. Una línea puede aplicar solo a ciertas tallas (12 cm en
+  06/08/10, 15 cm en 12–20) y solo a ciertas telas (cremallera negra con telas negras).
+- La falta de stock de tela o insumos AVISA pero no bloquea la producción (al arrancar el inventario no estará completo).
+- Si un rollo queda negativo, no se bloquea: se marca porque el proveedor despachó menos metros de los facturados.
+- Códigos de barras: se respetan los 1056 del catálogo de Kondory; los SKUs nuevos siguen desde 77000001057. La
+  segunda tiene su propio SKU (`-2DA`) y su propio código.
+- Etiqueta por defecto 50×25 mm, 1 columna, 203 dpi (todo configurable en la pantalla de etiquetas).
 - Después de WA999 sigue WA1000; un código nunca se repite, ni anulado.
 - Cambiar de satélite solo antes del primer envío a confección: la orden vieja queda anulada y la nueva toma el siguiente código del nuevo satélite.
 - Solo se anula una orden que no ha salido a ningún taller.
-- Base APT puede ir a cualquier tono mientras se define.
 - Lo recibido con defecto sigue al siguiente paso; se decide en calidad.
 - Si el taller "cierra la entrega", lo que no devolvió queda como faltante para reclamar.
 - Acabados quedó con tarifa $0 hasta saber el taller y el precio.
 
 ## Preguntas abiertas (para Julián)
-1. Faltan 2 de los 6 satélites: nombre y prefijo.
-2. ¿Quién hace los acabados (nombre del taller) y cuánto cobra por prenda?
-3. Base APT: ¿a qué tonos puede ir? ¿Existe el tono "Hielo" (código)?
-4. Al llegar a WA999, ¿sigue WA1000 o se reinicia? (el sistema hoy sigue WA1000 para no repetir códigos)
-5. Calidad e ingreso a bodega, ¿siguen en sede?
-6. ¿La garra la pone el satélite después de tintorería en todos los lotes o solo en algunos?
-7. ¿Se le descuenta al satélite el faltante y la segunda? ¿A qué valor?
-8. Nombres correctos: ¿Abuanza o Aubanza? ¿Wilmar o Wilmer Gámez?
+1. **Impresora TSC**: modelo exacto (TE200, TE210, TTP-244…), tamaño de la etiqueta en mm, cuántas por fila, si
+   imprimes desde un PC con Windows o desde el celular, y si la etiqueta lleva precio.
+2. **Cremallera de 10 cm**: ¿en qué referencias y tallas va? ¿Cuánto vale?
+3. **Chaquetas**: ¿qué insumos llevan (botones, remaches, cuántos)?
+4. Faltan 2 de los 6 satélites: nombre y prefijo.
+5. ¿Quién hace los acabados (nombre del taller) y cuánto cobra por prenda?
+6. ¿Existe el tono "Hielo"? ¿Qué código lleva?
+7. Al llegar a WA999, ¿sigue WA1000 o se reinicia? (el sistema hoy sigue WA1000 para no repetir códigos)
+8. Calidad e ingreso a bodega, ¿siguen en sede?
+9. ¿La garra la pone el satélite después de tintorería en todos los lotes o solo en algunos?
+10. ¿Se le descuenta al satélite el faltante y la segunda? ¿A qué valor?
+11. Nombres correctos: ¿Abuanza o Aubanza? ¿Wilmar o Wilmer Gámez?
 
-## Ideas de mejora (priorizadas)
+## Ideas nuevas para complementar (dic 2026)
+1. **Rótulo con código de barras en cada rollo**: al cortar se escanea el rollo y la tela se descuenta sola.
+2. **Compras sugeridas**: con las órdenes planeadas y la ficha técnica, el sistema dice cuánta tela y cuántas
+   cremalleras pedir y a quién, antes de quedarse sin stock.
+3. **Kardex de insumos por satélite**: cuántas cremalleras tiene cada taller contra las prendas que ha devuelto.
+4. **Planeación de corte por inventario de producto terminado**: qué referencia/talla/tono se está agotando → orden
+   de corte sugerida con curva.
+5. **Traslados bodega ↔ Madrugón** con escaneo de etiquetas (lo que sale de bodega y llega al puesto).
+6. **Conteo físico con el celular**: escanear prendas por bodega y el sistema muestra diferencias.
+7. **Partida/lote de la tela**: no mezclar en un mismo corte rollos de partidas distintas (cambian de tono en tintorería).
+8. **Etiqueta con el código del lote** (WA001) para saber qué satélite hizo la prenda si la devuelven.
+9. **Costo de la orden al crearla**: tela + insumos + satélite + tintorería estimados antes de cortar.
+10. **Códigos GS1 reales** (EAN-13) si algún día venden a cadenas o almacenes de cadena: hoy el 770… es interno.
+
+## Ideas de mejora (priorizadas, primera tanda)
 1. **Rótulo QR por lote**: se imprime con la orden y va pegado al paquete. En cada estación se escanea con el
    celular y el formulario sale ya lleno con el lote. Menos digitación, cero confusión de códigos.
 2. **Remisión por WhatsApp al tercero**: al enviar o recibir, el sistema arma el mensaje con el código, la curva y la

@@ -1,6 +1,8 @@
 import { useCallback, useEffect, useState } from 'react'
 import { getRepo, type Repo } from '../data'
-import type { IngresoBodega, InspeccionCalidad, Maestros, OrdenCorte, Remision } from '../domain/types'
+import type {
+  CodigoBarras, IngresoBodega, InspeccionCalidad, Maestros, MovimientoMaterial, OrdenCorte, Remision, RolloTela,
+} from '../domain/types'
 
 /** Todo lo que necesita una pantalla de producción, cargado y vivo (se recarga al cambiar datos). */
 export interface Datos {
@@ -10,6 +12,9 @@ export interface Datos {
   remisiones: Remision[]
   inspecciones: InspeccionCalidad[]
   ingresos: IngresoBodega[]
+  rollos: RolloTela[]
+  movimientos: MovimientoMaterial[]
+  codigos: CodigoBarras[]
 }
 
 export function useDatos(): { datos: Datos | null; error: string | null; recargar: () => void } {
@@ -18,14 +23,17 @@ export function useDatos(): { datos: Datos | null; error: string | null; recarga
   const cargar = useCallback(async () => {
     try {
       const repo = await getRepo()
-      const [maestros, ordenes, remisiones, inspecciones, ingresos] = await Promise.all([
+      const [maestros, ordenes, remisiones, inspecciones, ingresos, rollos, movimientos, codigos] = await Promise.all([
         repo.getMaestros(),
         repo.listarOrdenesCorte({ incluirAnuladas: true }),
         repo.listarRemisiones(),
         repo.listarInspecciones(),
         repo.listarIngresos(),
+        repo.listarRollos(),
+        repo.listarMovimientosMaterial(),
+        repo.listarCodigosBarras(),
       ])
-      setDatos({ repo, maestros, ordenes, remisiones, inspecciones, ingresos })
+      setDatos({ repo, maestros, ordenes, remisiones, inspecciones, ingresos, rollos, movimientos, codigos })
       setError(null)
     } catch (e) {
       setError(e instanceof Error ? e.message : String(e))

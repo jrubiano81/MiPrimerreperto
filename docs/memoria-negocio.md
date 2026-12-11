@@ -122,3 +122,16 @@ Pendiente con Kondory (jul 2026): color "Hielo" mal clasificado como "Medio clar
 - Tintorería en dos tablas: colores primarios (base del corte) y secundarios (tono), lista dinámica.
 - Tablero por taller satélite: completado / en proceso.
 - Trazabilidad de la tela a la venta final.
+
+## Códigos de barras y etiquetas (catálogo de Kondory)
+- Formato SKU: CATEGORÍA-REF-TALLA-COLOR (ej. PT-BC-06-NG). Estándar de barras: **Code 128**.
+- 1056 SKUs (15 referencias × tallas × 12 colores) con códigos **77000000001 a 77000001056**, en orden del catálogo
+  (copiados en `app/src/data/codigosCatalogo.ts`). La hoja tenía columna "QR Code" vacía.
+- Impresora de etiquetas: TSC (dato del dueño, dic 2026). Modelo y tamaño de etiqueta: PREGUNTA ABIERTA.
+  En el correo hay una compra en Mercado Libre de una "Impresora térmica portátil inalámbrica etiquetadora" (puede ser
+  otra impresora).
+- Requisito de la parametrización: en el Madrugón se lee el código con la cámara del celular, sin lector físico.
+
+## Cambio dic 2026
+- El dueño pidió quitar las bases Índigo/Negro/APT del sistema. La cremallera (azul o negra; 10, 12 o 15 cm) se define
+  en la ficha técnica de cada referencia.
