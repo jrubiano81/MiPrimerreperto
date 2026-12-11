@@ -117,7 +117,7 @@ function DetalleTela(props: { rollos: RolloTela[]; saldos: Map<string, number>; 
       )}
       {visibles.length === 0 ? <p className="muted">No hay rollos {todos ? '' : 'con saldo '}de esta tela.</p> : (
         <div className="scroll">
-          <table>
+          <table className={s.tabla}>
             <thead>
               <tr>
                 <th>Rollo</th><th>Entrada</th><th>Proveedor</th><th>Factura</th><th>Partida</th>
@@ -138,7 +138,7 @@ function DetalleTela(props: { rollos: RolloTela[]; saldos: Map<string, number>; 
                     <td className="n">{dec(r.anchoM)}</td>
                     <td className="n">{dec(r.metros)}</td>
                     <td className={`n ${neg ? s.rojo : ''}`}>
-                      {dec(saldo)}{neg && <div style={{ fontSize: 12, fontWeight: 400 }}>el proveedor despachó menos</div>}
+                      {dec(saldo)}{neg && <div style={{ fontSize: 12, fontWeight: 400, whiteSpace: 'normal' }}>el proveedor despachó menos</div>}
                     </td>
                   </tr>
                 )

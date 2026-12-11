@@ -1,18 +1,6 @@
 import { anchoModulos, code128, type ConfigEtiqueta } from '../../domain/barras'
-import type { Contenido } from './etiquetas'
+import { moduloMm, type Contenido } from './etiquetas'
 import s from './inventario.module.css'
-
-/**
- * Ancho de módulo para que cada barra caiga en puntos enteros de la impresora (si no, el lector falla).
- * Busca el mayor nº de puntos por módulo que quepa con 10 módulos de zona blanca a cada lado; si no cabe, sin zona.
- */
-export function moduloMm(modulos: number, anchoMaxMm: number, dpi: number): number {
-  const puntos = Math.floor((anchoMaxMm / 25.4) * dpi)
-  let porModulo = Math.floor(puntos / (modulos + 20))
-  if (porModulo < 1) porModulo = Math.max(1, Math.floor(puntos / modulos))
-  porModulo = Math.min(porModulo, 4)
-  return (porModulo * 25.4) / dpi
-}
 
 /** Code 128 en SVG con medidas reales en mm (k = escala solo para la vista en pantalla). */
 export function Barras(props: { texto: string; anchoMaxMm: number; altoMm: number; dpi: number; k?: number }) {

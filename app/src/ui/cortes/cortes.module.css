@@ -87,3 +87,25 @@
   .hoja { border: none; padding: 0; max-width: none }
   .rotulos { break-before: auto }
 }
+
+/* Tela e insumos en la nueva orden */
+.datosTela { display: grid; grid-template-columns: repeat(auto-fit, minmax(140px, 1fr)); gap: 8px; margin-top: 10px }
+.datosTela > div { background: var(--zero); border-radius: 8px; padding: 8px 10px; display: flex; flex-direction: column }
+.datosTela span { font-size: 12px; color: var(--muted) }
+.datosTela b { font-size: 20px }
+.datosTela small { font-size: 12px; color: var(--muted) }
+.estimada { margin-top: 12px; border-left: 4px solid var(--denim-2); background: #eaf1fb; padding: 8px 12px; border-radius: 0 6px 6px 0; display: flex; flex-direction: column; gap: 2px }
+
+/* Referencias y ficha técnica */
+.ficha { display: flex; flex-direction: column; gap: 10px }
+.lineaFicha { border: 1px solid var(--line); border-radius: 8px; padding: 10px; display: flex; flex-direction: column; gap: 8px }
+.lineaFichaTop { display: grid; grid-template-columns: 1fr 110px auto; gap: 8px; align-items: end }
+.marcas { display: flex; flex-wrap: wrap; gap: 4px 12px }
+.marcas label { flex-direction: row; align-items: center; gap: 6px; min-height: 36px; color: var(--ink); font-size: 14px }
+.marcas input { min-height: auto; width: 20px; height: 20px }
+.previa { background: var(--ok-soft); border-radius: 6px; padding: 10px 12px; margin: 0 }
+.previa li { margin: 2px 0 }
+.filaRollo { display: grid; grid-template-columns: auto 1fr 110px; gap: 8px; align-items: center; padding: 8px 0; border-bottom: 1px solid var(--line) }
+.filaRollo input[type=checkbox] { min-height: auto; width: 22px; height: 22px }
+.filaRollo .negativo { color: var(--bad); font-weight: 700 }
+@media (max-width: 500px) { .lineaFichaTop { grid-template-columns: 1fr 90px } .lineaFichaTop > :last-child { grid-column: 1 / -1 } }

@@ -1,13 +1,12 @@
 import { useEffect, useState, type ReactNode } from 'react'
 import { Link, useNavigate, useParams } from 'react-router-dom'
 import QRCode from 'qrcode'
-import { BASES, type Base, type OrdenCorte } from '../../domain/types'
+import type { OrdenCorte, Proceso } from '../../domain/types'
 import { useDatos } from '../hooks'
-import { fecha, NOMBRE_BASE, NOMBRE_PROCESO, num } from '../format'
-import { totalDe } from '../cortes/util'
+import { fecha, NOMBRE_PROCESO, num } from '../format'
+import { decimal, totalDe } from '../cortes/util'
+import { infoTelas } from '../cortes/materiales'
 import s from '../cortes/cortes.module.css'
-
-const decimal = (v?: number) => (v === undefined ? '' : String(v).replace('.', ','))
 
 /** Dirección del lote en la app (lo que abre el QR del rótulo). */
 function urlLote(id: string): string {
@@ -32,33 +31,21 @@ function Campo({ t, v }: { t: string; v: ReactNode }) {
   return <div className={s.campo}><span>{t}</span><b>{v || ' '}</b></div>
 }
 
-/** Tabla de curva base × talla (con todas las bases, como el formulario físico). */
-function TablaCurva({ orden, tallas, soloUsadas }: { orden: OrdenCorte; tallas: string[]; soloUsadas?: boolean }) {
-  const bases = BASES.filter((b) => !soloUsadas || Object.values(orden.curva[b] ?? {}).some((q) => q > 0))
-  const q = (b: Base, t: string) => orden.curva[b]?.[t] ?? 0
-  const totBase = (b: Base) => tallas.reduce((a, t) => a + q(b, t), 0)
-  const totTalla = (t: string) => bases.reduce((a, b) => a + q(b, t), 0)
+/** Tabla de la curva: piezas por talla. */
+function TablaCurva({ orden, tallas }: { orden: OrdenCorte; tallas: string[] }) {
+  const q = (t: string) => orden.curva[t] ?? 0
   return (
     <table className={s.hojaTabla}>
       <thead>
-        <tr><th>Base</th>{tallas.map((t) => <th key={t}>{t}</th>)}<th>Total</th></tr>
+        <tr><th>Talla</th>{tallas.map((t) => <th key={t}>{t}</th>)}<th>Total</th></tr>
       </thead>
       <tbody>
-        {bases.map((b) => (
-          <tr key={b}>
-            <td>{NOMBRE_BASE[b]}</td>
-            {tallas.map((t) => <td key={t}>{q(b, t) || ''}</td>)}
-            <td><b>{totBase(b) || ''}</b></td>
-          </tr>
-        ))}
-      </tbody>
-      <tfoot>
         <tr>
-          <td><b>Total</b></td>
-          {tallas.map((t) => <td key={t}><b>{totTalla(t) || ''}</b></td>)}
+          <td>Piezas</td>
+          {tallas.map((t) => <td key={t}><b>{q(t) || ''}</b></td>)}
           <td><b>{num(totalDe(orden.curva))}</b></td>
         </tr>
-      </tfoot>
+      </tbody>
     </table>
   )
 }
@@ -86,9 +73,15 @@ export default function ImprimirOrden() {
   const sat = maestros.terceros.find((t) => t.id === orden.sateliteId)
   const tela = maestros.telas.find((t) => t.id === orden.telaId)
   const nombreTercero = (tid?: string) => maestros.terceros.find((t) => t.id === tid)?.nombre ?? ''
-  const tallas = ref?.tallas ?? [...new Set(Object.values(orden.curva).flatMap((c) => Object.keys(c ?? {})))]
+  const tallas = ref?.tallas ?? Object.keys(orden.curva)
   const total = totalDe(orden.curva)
-  const usadas = BASES.filter((b) => orden.telaUsada[b] !== undefined)
+  const anchoReal = orden.telaId ? infoTelas(datos).get(orden.telaId)?.anchoPromedioM : undefined
+  const nombreInsumo = (id: string) => maestros.insumos.find((i) => i.id === id)?.nombre ?? id
+  const unidadInsumo = (id: string) => maestros.insumos.find((i) => i.id === id)?.unidad ?? 'und'
+  const requeridos = orden.insumosRequeridos ?? []
+  const conCorte = requeridos.filter((x) => x.seEntregaEn === 'CONFECCION')
+  const despues = requeridos.filter((x) => x.seEntregaEn !== 'CONFECCION')
+  const rollosUsados = (orden.consumoTela ?? []).map((c) => ({ c, r: datos.rollos.find((x) => x.id === c.rolloId) }))
   const reemplazaA = orden.reemplazaAId ? datos.ordenes.find((o) => o.id === orden.reemplazaAId) : undefined
   const reemplazo = orden.anulada?.reemplazadaPorId ? datos.ordenes.find((o) => o.id === orden.anulada?.reemplazadaPorId) : undefined
 
@@ -101,7 +94,7 @@ export default function ImprimirOrden() {
         <div>Total: <b>{num(total)}</b> · N.º {orden.numero} · {fecha(orden.fechaCorte ?? orden.fecha)}</div>
       </div>
       {qr ? <img src={qr} alt={`QR del lote ${orden.codigoSatelite}`} /> : <div style={{ width: 120 }} />}
-      <TablaCurva orden={orden} tallas={tallas} soloUsadas />
+      <TablaCurva orden={orden} tallas={tallas} />
     </div>
   )
 
@@ -139,25 +132,64 @@ export default function ImprimirOrden() {
           <Campo t="Fecha de corte" v={fecha(orden.fechaCorte)} />
         </div>
 
-        <div className={s.seccion}>Curva por talla y base</div>
+        <div className={s.seccion}>Curva por talla</div>
         <TablaCurva orden={orden} tallas={tallas} />
 
         <div className={s.seccion}>Tela y trazo</div>
         <div className={s.campos}>
-          <Campo t="Tela" v={tela?.nombre} />
-          <Campo t="Ancho" v={orden.trazo.anchoM !== undefined ? `${decimal(orden.trazo.anchoM)} m` : ''} />
+          <Campo t="Tela" v={tela ? `${tela.nombre}${tela.color ? ` · ${tela.color}` : ''}` : ''} />
+          <Campo t="Ancho promedio rollos" v={anchoReal ? `${decimal(anchoReal)} m` : ''} />
+          <Campo t="Ancho trazo" v={orden.trazo.anchoM !== undefined ? `${decimal(orden.trazo.anchoM)} m` : ''} />
           <Campo t="Largo" v={orden.trazo.largoM !== undefined ? `${decimal(orden.trazo.largoM)} m` : ''} />
           <Campo t="Tendido (capas)" v={orden.trazo.capas} />
           <Campo t="Piezas trazadas" v={orden.trazo.piezasTrazadas} />
           <Campo t="Balaca" v={orden.trazo.balaca ? 'Sí' : 'No'} />
           <Campo t="Fecha de trazo" v={fecha(orden.trazo.fechaTrazo)} />
-          {(usadas.length ? usadas : (['INDIGO', 'NEGRO'] as Base[])).map((b) => (
-            <Campo
-              key={b} t={`Tela usada ${NOMBRE_BASE[b]}`}
-              v={orden.telaUsada[b] !== undefined ? `${decimal(orden.telaUsada[b])} ${orden.unidadTela}` : ''}
-            />
-          ))}
+          <Campo t="Tela usada" v={orden.telaUsada !== undefined ? `${decimal(orden.telaUsada)} ${orden.unidadTela}` : ''} />
         </div>
+
+        {rollosUsados.length > 0 && (
+          <>
+            <div className={s.seccion}>Rollos usados</div>
+            <table className={s.hojaTabla}>
+              <thead><tr><th>Rollo</th><th>Partida</th><th>Ancho</th><th>Metros</th></tr></thead>
+              <tbody>
+                {rollosUsados.map(({ c, r }) => (
+                  <tr key={c.rolloId}>
+                    <td><b>{r?.codigo ?? '—'}</b></td>
+                    <td>{r?.partida ?? ''}</td>
+                    <td>{r ? `${decimal(r.anchoM)} m` : ''}</td>
+                    <td>{decimal(c.metros)} m</td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          </>
+        )}
+
+        <div className={s.seccion}>Insumos que se entregan al satélite con el corte (ENT)</div>
+        {conCorte.length ? (
+          <table className={s.hojaTabla}>
+            <thead><tr><th>Insumo</th><th>Cantidad</th><th>Entregado</th></tr></thead>
+            <tbody>
+              {conCorte.map((x) => (
+                <tr key={x.insumoId}>
+                  <td>{nombreInsumo(x.insumoId)}</td>
+                  <td><b>{num(x.cantidad)}</b> {unidadInsumo(x.insumoId)}</td>
+                  <td style={{ minWidth: 90 }}></td>
+                </tr>
+              ))}
+            </tbody>
+          </table>
+        ) : (
+          <div className={s.campo}>La referencia no tiene ficha técnica: anota a mano lo que se entrega.</div>
+        )}
+        {despues.length > 0 && (
+          <p style={{ fontSize: 12, margin: '0 0 10px' }}>
+            Después (no van con el corte):{' '}
+            {despues.map((x) => `${nombreInsumo(x.insumoId)} ${num(x.cantidad)} → ${NOMBRE_PROCESO[x.seEntregaEn as Proceso]}`).join(' · ')}
+          </p>
+        )}
 
         <div className={s.seccion}>Ruta</div>
         <div className={s.campos}>

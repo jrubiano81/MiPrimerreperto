@@ -45,7 +45,7 @@ export function TabInsumos({ datos, stock }: { datos: Datos; stock: StockMateria
           <p className="muted" style={{ margin: '4px 8px 8px', fontSize: 14 }}>
             Toca un insumo para elegirlo antes de registrar. Comprometido = lo que piden las órdenes y aún no se ha entregado al taller.
           </p>
-          <table>
+          <table className={s.tabla}>
             <thead>
               <tr>
                 <th>Insumo</th><th className="n">Saldo</th><th className="n">Comprometido</th><th className="n">Disponible</th>
@@ -63,9 +63,14 @@ export function TabInsumos({ datos, stock }: { datos: Datos; stock: StockMateria
                     onClick={() => setSel(sel === x.materialId ? undefined : x.materialId)}
                     style={{ cursor: 'pointer', outline: sel === x.materialId ? '2px solid var(--denim-2)' : undefined }}
                   >
-                    <td>
+                    <td className={s.envuelve}>
                       <b>{x.nombre}</b>
-                      <div className={s.peq}>{ins ? NOMBRE_TIPO_INSUMO[ins.tipo] : ''}{ins?.seEntregaEn === 'ACABADO' ? ' · va a acabados' : ''}</div>
+                      <div className={s.peq}>
+                        {[
+                          ins && !x.nombre.toLowerCase().startsWith(NOMBRE_TIPO_INSUMO[ins.tipo].toLowerCase()) ? NOMBRE_TIPO_INSUMO[ins.tipo] : '',
+                          ins?.seEntregaEn === 'ACABADO' ? 'va a acabados' : '',
+                        ].filter(Boolean).join(' · ')}
+                      </div>
                     </td>
                     <td className={`n ${x.saldo < 0 ? s.rojo : ''}`}>{cant(x.saldo, x.unidad)}</td>
                     <td className="n">{x.comprometido ? cant(x.comprometido, x.unidad) : '—'}</td>

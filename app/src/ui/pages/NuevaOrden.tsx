@@ -1,20 +1,18 @@
 import { useMemo, useState } from 'react'
 import { Link, useNavigate } from 'react-router-dom'
 import { validarOrdenCorte } from '../../domain/validaciones'
-import {
-  BASES, type Base, type Categoria, type Curva, type CurvaPorBase, type NuevaOrdenCorte, type Proceso,
-  type Tercero, type Trazo,
-} from '../../domain/types'
+import type { Categoria, Curva, NuevaOrdenCorte, Proceso, StockMaterial, Tela, Tercero, Trazo } from '../../domain/types'
 import CurvaGrid from '../components/CurvaGrid'
 import { useDatos, useUsuario } from '../hooks'
-import { hoy, NOMBRE_BASE, num } from '../format'
-import { balanceSeguro, leerEntero, leerNumero, siguienteCodigo, textoError } from '../cortes/util'
+import { hoy, metros, NOMBRE_PROCESO, num } from '../format'
+import { balanceSeguro, decimal, leerEntero, leerNumero, siguienteCodigo, textoError, totalDe } from '../cortes/util'
+import { infoTelas, insumosSeguro, stockPorId, telaEstimadaSegura, type InfoTela } from '../cortes/materiales'
 import s from '../cortes/cortes.module.css'
 
 const CATEGORIAS: Record<Categoria, string> = { PT: 'Pantalones', FA: 'Faldas', SH: 'Shorts', CH: 'Chaquetas' }
 const MERCADOS = ['Mayorista', 'Detal', 'Madrugón']
-
-const totalBase = (c: Curva | undefined) => Object.values(c ?? {}).reduce((a, b) => a + (b || 0), 0)
+/** Clave de la única fila de la cuadrícula de curva (la curva es solo por talla). */
+const FILA = 'curva'
 
 function Paso({ n, titulo }: { n: number; titulo: string }) {
   return <h2 className={s.paso}><span className={s.pasoNum}>{n}</span>{titulo}</h2>
@@ -29,10 +27,10 @@ export default function NuevaOrden() {
   const [refCod, setRefCod] = useState('')
   const [sateliteId, setSateliteId] = useState('')
   // 3
-  const [curva, setCurva] = useState<Record<string, Curva>>({})
+  const [curva, setCurva] = useState<Curva>({})
   // 4
   const [telaId, setTelaId] = useState('')
-  const [telaUsada, setTelaUsada] = useState<Partial<Record<Base, string>>>({})
+  const [telaUsada, setTelaUsada] = useState('')
   const [unidadTela, setUnidadTela] = useState<'m' | 'kg'>('m')
   const [ancho, setAncho] = useState('')
   const [largo, setLargo] = useState('')
@@ -59,8 +57,7 @@ export default function NuevaOrden() {
 
   const ref = datos?.maestros.referencias.find((r) => r.cod === refCod)
   const sat = datos?.maestros.terceros.find((t) => t.id === sateliteId)
-  const total = BASES.reduce((a, b) => a + totalBase(curva[b]), 0)
-  const basesUsadas = BASES.filter((b) => totalBase(curva[b]) > 0)
+  const total = totalDe(curva)
 
   // Carga actual de cada satélite: lo que tiene en su poder y lo cortado que aún no le han enviado.
   const carga = useMemo(() => {
@@ -86,6 +83,9 @@ export default function NuevaOrden() {
     return m
   }, [datos])
 
+  const telasInfo = useMemo(() => (datos ? infoTelas(datos) : new Map<string, InfoTela>()), [datos])
+  const stock = useMemo(() => (datos ? stockPorId(datos) : new Map<string, StockMaterial>()), [datos])
+
   if (errorCarga) return <section className="page"><h1>Nueva orden de corte</h1><p className="err">{errorCarga}</p></section>
   if (!datos) return <section className="page"><h1>Nueva orden de corte</h1><p className="muted">Cargando…</p></section>
 
@@ -103,7 +103,30 @@ export default function NuevaOrden() {
   }
   const satelites = [...satelitesActivos].sort((a, b) => Number(sugerido(b)) - Number(sugerido(a)))
 
-  const telas = maestros.telas.filter((t) => t.activo && (!basesUsadas.length || basesUsadas.includes(t.base)))
+  const telasActivas = maestros.telas.filter((t) => t.activo || t.id === telaId)
+  const sugeridas = (ref?.telaIds ?? []).map((id) => telasActivas.find((t) => t.id === id)).filter((t): t is Tela => !!t)
+  const otrasTelas = telasActivas.filter((t) => !sugeridas.includes(t))
+  const tela = maestros.telas.find((t) => t.id === telaId)
+  const info = telaId ? telasInfo.get(telaId) : undefined
+  const textoTela = (t: Tela) => {
+    const i = telasInfo.get(t.id)
+    const partes = [t.nombre, t.color]
+    if (i?.rollos) partes.push(`${metros(i.metros)} en ${i.rollos} rollo${i.rollos === 1 ? '' : 's'}`)
+    else partes.push('sin rollos en bodega')
+    return partes.filter(Boolean).join(' · ')
+  }
+  const largoN = leerNumero(largo)
+  const capasN = leerEntero(capas)
+  const estimada = telaEstimadaSegura(ref, total, info?.anchoPromedioM, { largoM: largoN, capas: capasN })
+  const sinFicha = !!ref && !(ref.ficha?.length)
+  const insumos = insumosSeguro(ref, curva, telaId || undefined, datos)
+  const filasInsumos = (insumos ?? []).map((x) => {
+    const ins = maestros.insumos.find((i) => i.id === x.insumoId)
+    const st = stock.get(x.insumoId)
+    const disponible = st?.disponible
+    return { ...x, nombre: ins?.nombre ?? x.insumoId, unidad: ins?.unidad ?? 'und', disponible, falta: disponible !== undefined && disponible < x.cantidad }
+  })
+  const faltantes = filasInsumos.filter((x) => x.falta)
   const tintorerias = maestros.terceros.filter((t) => t.tipo === 'TINTORERIA' && t.activo)
   const acabados = maestros.terceros.filter((t) => t.tipo === 'ACABADOS' && t.activo)
   const tinSel = tintoreriaId ?? tintorerias[0]?.id ?? ''
@@ -115,30 +138,22 @@ export default function NuevaOrden() {
     const nueva = maestros.referencias.find((r) => r.cod === cod)
     if (!nueva) return
     // Conserva lo escrito en las tallas que siguen existiendo.
-    const c: Record<string, Curva> = {}
-    for (const [b, v] of Object.entries(curva)) {
-      c[b] = Object.fromEntries(Object.entries(v).filter(([t]) => nueva.tallas.includes(t)))
-    }
-    setCurva(c)
+    setCurva(Object.fromEntries(Object.entries(curva).filter(([t]) => nueva.tallas.includes(t))))
+    // Si aún no hay tela y la referencia sugiere una sola, se propone esa.
+    if (!telaId && nueva.telaIds?.length === 1) elegirTela(nueva.telaIds[0])
   }
 
   function elegirTela(id: string) {
     setTelaId(id)
+    // El ancho del trazo arranca con el ancho promedio REAL de los rollos (o el nominal si no hay rollos).
     const t = maestros.telas.find((x) => x.id === id)
-    if (t?.anchoM && !ancho) setAncho(String(t.anchoM).replace('.', ','))
+    const real = telasInfo.get(id)?.anchoPromedioM
+    const a = real ?? t?.anchoM
+    if (a && !ancho) setAncho(decimal(Math.round(a * 100) / 100))
   }
 
   function armar(): NuevaOrdenCorte {
-    const c: CurvaPorBase = {}
-    for (const b of BASES) {
-      const fila = Object.fromEntries(Object.entries(curva[b] ?? {}).filter(([, q]) => q > 0))
-      if (Object.keys(fila).length) c[b] = fila
-    }
-    const usada: Partial<Record<Base, number>> = {}
-    for (const b of basesUsadas) {
-      const v = leerNumero(telaUsada[b] ?? '')
-      if (v !== undefined) usada[b] = v
-    }
+    const c: Curva = Object.fromEntries(Object.entries(curva).filter(([, q]) => q > 0))
     const trazo: Trazo = {}
     const a = leerNumero(ancho); if (a !== undefined) trazo.anchoM = a
     const l = leerNumero(largo); if (l !== undefined) trazo.largoM = l
@@ -161,7 +176,7 @@ export default function NuevaOrden() {
       descripcion: t(descripcion),
       curva: c,
       telaId: telaId || undefined,
-      telaUsada: usada,
+      telaUsada: leerNumero(telaUsada),
       unidadTela,
       trazo,
       fechaCorte: fechaCorte || undefined,
@@ -252,17 +267,17 @@ export default function NuevaOrden() {
 
       {/* 3. Curva */}
       <div className="panel">
-        <Paso n={3} titulo="Curva: piezas por talla y base" />
+        <Paso n={3} titulo="Curva: piezas por talla" />
         {!ref ? (
           <p className="muted">Primero elige la referencia para ver sus tallas.</p>
         ) : (
           <>
-            <p className="muted" style={{ marginTop: 0 }}>El jean se corta en Índigo, Negro o APT. El tono se decide en tintorería.</p>
+            <p className="muted" style={{ marginTop: 0 }}>El color de partida lo da la tela; el tono se decide en tintorería.</p>
             <CurvaGrid
               tallas={ref.tallas}
-              filas={BASES.map((b) => ({ key: b, label: NOMBRE_BASE[b] }))}
-              valores={curva}
-              onChange={setCurva}
+              filas={[{ key: FILA, label: 'Piezas' }]}
+              valores={{ [FILA]: curva }}
+              onChange={(v) => setCurva(v[FILA] ?? {})}
             />
           </>
         )}
@@ -273,14 +288,47 @@ export default function NuevaOrden() {
         <Paso n={4} titulo="Tela, trazo y datos del corte" />
         <div className={s.grid2}>
           <label style={{ gridColumn: '1 / -1' }}>
-            Tela {basesUsadas.length ? `(${basesUsadas.map((b) => NOMBRE_BASE[b]).join(' / ')})` : ''}
+            Tela
             <select value={telaId} onChange={(e) => elegirTela(e.target.value)}>
               <option value="">— Sin elegir —</option>
-              {telas.map((t) => (
-                <option key={t.id} value={t.id}>{t.nombre} · {NOMBRE_BASE[t.base]}{t.anchoM ? ` · ancho ${String(t.anchoM).replace('.', ',')} m` : ''}</option>
-              ))}
+              {sugeridas.length > 0 && (
+                <optgroup label={`Sugeridas para ${ref?.nombre ?? 'la referencia'}`}>
+                  {sugeridas.map((t) => <option key={t.id} value={t.id}>{textoTela(t)}</option>)}
+                </optgroup>
+              )}
+              <optgroup label={sugeridas.length ? 'Otras telas' : 'Telas'}>
+                {otrasTelas.map((t) => <option key={t.id} value={t.id}>{textoTela(t)}</option>)}
+              </optgroup>
             </select>
           </label>
+        </div>
+        {tela && (
+          <div className={s.datosTela}>
+            <div><span>Ancho promedio real</span><b>{info?.anchoPromedioM ? metros(info.anchoPromedioM) : '—'}</b>
+              <small>{info?.anchoPromedioM ? `nominal ${tela.anchoM ? metros(tela.anchoM) : '—'}` : `sin rollos medidos · nominal ${tela.anchoM ? metros(tela.anchoM) : '—'}`}</small></div>
+            <div><span>Metros disponibles</span><b>{metros(info?.metros ?? 0)}</b><small>{tela.color ?? ''}</small></div>
+            <div><span>Rollos con saldo</span><b>{num(info?.rollos ?? 0)}</b><small><Link to="/inventario">Ver inventario</Link></small></div>
+          </div>
+        )}
+        {ref && total > 0 && (
+          <div className={s.estimada}>
+            <b>Tela estimada para {num(total)} piezas</b>
+            <div>
+              Por consumo: <b>{estimada?.porConsumo != null ? metros(estimada.porConsumo) : '—'}</b>
+              {estimada?.consumoAjustadoM != null && (
+                <small className="muted"> ({decimal(estimada.consumoAjustadoM, 3)} m por prenda{ref.anchoConsumoM && info?.anchoPromedioM ? `, ajustado del ancho ${decimal(ref.anchoConsumoM)} al ${decimal(info.anchoPromedioM)}` : ''})</small>
+              )}
+              {!ref.consumoTelaM && <small className="muted"> (la referencia no tiene consumo: ponlo en <Link to="/referencias">Referencias</Link>)</small>}
+            </div>
+            <div>Por trazo (largo × capas): <b>{estimada?.porTrazo != null ? metros(estimada.porTrazo) : '—'}</b></div>
+            {tela && info && estimada?.porConsumo != null && estimada.porConsumo > info.metros && (
+              <p className="err" style={{ margin: '6px 0 0' }}>
+                En bodega hay {metros(info.metros)} de {tela.nombre}: no alcanza para lo estimado.
+              </p>
+            )}
+          </div>
+        )}
+        <div className={s.grid2} style={{ marginTop: 12 }}>
           <label>
             Unidad de la tela
             <select value={unidadTela} onChange={(e) => setUnidadTela(e.target.value as 'm' | 'kg')}>
@@ -288,20 +336,18 @@ export default function NuevaOrden() {
               <option value="kg">Kilos (kg)</option>
             </select>
           </label>
-          {basesUsadas.map((b) => {
-            const est = ref?.consumoTelaM ? Math.round(ref.consumoTelaM * totalBase(curva[b]) * 10) / 10 : undefined
-            return (
-              <label key={b}>
-                Tela usada {NOMBRE_BASE[b]} ({unidadTela})
-                <input
-                  inputMode="decimal" value={telaUsada[b] ?? ''}
-                  placeholder={est && unidadTela === 'm' ? `Estándar ${String(est).replace('.', ',')}` : ''}
-                  onChange={(e) => setTelaUsada({ ...telaUsada, [b]: e.target.value })}
-                />
-              </label>
-            )
-          })}
+          <label>
+            Tela usada ({unidadTela})
+            <input
+              inputMode="decimal" value={telaUsada}
+              placeholder={estimada?.porConsumo != null && unidadTela === 'm' ? `Estimado ${decimal(estimada.porConsumo)}` : ''}
+              onChange={(e) => setTelaUsada(e.target.value)}
+            />
+          </label>
         </div>
+        <p className="muted" style={{ fontSize: 14 }}>
+          De qué rollos salió la tela se anota después en el lote (“Tela usada”): eso la descuenta del inventario.
+        </p>
 
         <h3 style={{ margin: '16px 0 8px' }}>Trazo</h3>
         <div className={s.grid2}>
@@ -334,6 +380,51 @@ export default function NuevaOrden() {
           </label>
         </div>
       </div>
+
+      {/* Insumos de la ficha técnica */}
+      {ref && (
+        <div className="panel">
+          <h2 className={s.paso}><span className={s.pasoNum}>✓</span>Insumos que lleva (ficha técnica)</h2>
+          {sinFicha ? (
+            <p className={s.aviso}>
+              {ref.nombre} no tiene ficha técnica: la orden no calculará cremalleras, botones ni etiquetas.{' '}
+              <Link to="/referencias">Arma la ficha en Referencias</Link>.
+            </p>
+          ) : insumos === null ? (
+            <p className="muted">No se pudieron calcular los insumos ahora; se calculan al guardar la orden.</p>
+          ) : total === 0 ? (
+            <p className="muted">Escribe la curva para ver cuántos insumos lleva.</p>
+          ) : (
+            <>
+              {!telaId && <p className={s.aviso}>Elige la tela: las cremalleras salen azules o negras según la tela.</p>}
+              <div className="scroll">
+                <table>
+                  <thead>
+                    <tr><th>Insumo</th><th>Se entrega en</th><th className="n">Cantidad</th><th className="n">Disponible</th></tr>
+                  </thead>
+                  <tbody>
+                    {filasInsumos.map((x) => (
+                      <tr key={x.insumoId} style={{ color: x.falta ? 'var(--bad)' : undefined }}>
+                        <td>{x.nombre}</td>
+                        <td>{NOMBRE_PROCESO[x.seEntregaEn]}</td>
+                        <td className="n"><b>{num(x.cantidad)}</b> <small>{x.unidad}</small></td>
+                        <td className="n">{x.disponible === undefined ? '—' : num(x.disponible)}{x.falta ? ' ⚠' : ''}</td>
+                      </tr>
+                    ))}
+                    {filasInsumos.length === 0 && <tr><td colSpan={4} className="muted">Con esta curva y tela la ficha no pide insumos.</td></tr>}
+                  </tbody>
+                </table>
+              </div>
+              {faltantes.length > 0 && (
+                <p className="err" role="status">
+                  Falta stock de: {faltantes.map((x) => `${x.nombre} (necesitas ${num(x.cantidad)}, hay ${num(Math.max(0, x.disponible ?? 0))})`).join('; ')}.
+                  {'\n'}Puedes crear la orden igual; compra antes de enviarle el corte al satélite.
+                </p>
+              )}
+            </>
+          )}
+        </div>
+      )}
 
       {/* 5. Ruta */}
       <div className="panel">
@@ -393,9 +484,15 @@ export default function NuevaOrden() {
               Vas a crear la orden <b className="codigo">{codigo}</b> · {ref.nombre} · <b>{num(total)} piezas</b> para <b>{sat.nombre}</b>
             </p>
             <p className="muted" style={{ margin: 0 }}>
-              {basesUsadas.map((b) => `${NOMBRE_BASE[b]}: ${num(totalBase(curva[b]))}`).join(' · ')}
+              {ref.tallas.filter((t) => (curva[t] ?? 0) > 0).map((t) => `T${t}: ${num(curva[t])}`).join(' · ')}
+              <br />Tela: {tela?.nombre ?? 'sin elegir'}
               {' · '}Ruta: Confección → Tintorería{garra ? ' → Garra' : ''} → Acabados
             </p>
+            {faltantes.length > 0 && (
+              <p className="err" style={{ margin: 0 }}>
+                Ojo: falta stock de {faltantes.map((x) => x.nombre).join(', ')}.
+              </p>
+            )}
             {errores && <p className="err" role="alert">{errores}</p>}
             <button type="button" className={`btn ${s.verde}`} onClick={crear} disabled={guardando}>
               {guardando ? 'Creando…' : 'SÍ, CREAR'}

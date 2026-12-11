@@ -67,14 +67,14 @@ describe('liquidarTercero — caso WA001', () => {
   it('varios recibos y lotes, redondeado al peso', () => {
     const m = maestros()
     m.terceros.find((t) => t.id === ID.WIG)!.tarifas = { CONFECCION: 7000.4, GARRA: 333.3 }
-    const o1 = crearOrden({ sateliteId: ID.WIG, codigoSatelite: 'WIG001', curva: { INDIGO: { '10': 10 } }, ruta: ['CONFECCION', 'TINTORERIA', 'GARRA'] })
-    const o2 = crearOrden({ sateliteId: ID.WIG, codigoSatelite: 'WIG002', curva: { NEGRO: { '12': 5 } } })
+    const o1 = crearOrden({ sateliteId: ID.WIG, codigoSatelite: 'WIG001', curva: { '10': 10 }, ruta: ['CONFECCION', 'TINTORERIA', 'GARRA'] })
+    const o2 = crearOrden({ sateliteId: ID.WIG, codigoSatelite: 'WIG002', curva: { '12': 5 } })
     const rs = [
-      crearRemision({ ordenCorteId: o1.id, tipo: 'ENVIO', proceso: 'CONFECCION', terceroId: ID.WIG, fecha: '2026-11-02', lineas: lineas(['10', 'INDIGO', 10]) }),
-      crearRemision({ ordenCorteId: o1.id, tipo: 'RECIBO', proceso: 'CONFECCION', terceroId: ID.WIG, fecha: '2026-11-10', lineas: lineas(['10', 'INDIGO', 4]) }),
-      crearRemision({ ordenCorteId: o1.id, tipo: 'RECIBO', proceso: 'CONFECCION', terceroId: ID.WIG, fecha: '2026-11-12', lineas: lineas(['10', 'INDIGO', 5, undefined, 1]) }),
-      crearRemision({ ordenCorteId: o2.id, tipo: 'ENVIO', proceso: 'CONFECCION', terceroId: ID.WIG, fecha: '2026-11-03', lineas: lineas(['12', 'NEGRO', 5]) }),
-      crearRemision({ ordenCorteId: o2.id, tipo: 'RECIBO', proceso: 'CONFECCION', terceroId: ID.WIG, fecha: '2026-11-11', lineas: lineas(['12', 'NEGRO', 3]), cierraEnvio: true }),
+      crearRemision({ ordenCorteId: o1.id, tipo: 'ENVIO', proceso: 'CONFECCION', terceroId: ID.WIG, fecha: '2026-11-02', lineas: lineas(['10', 10]) }),
+      crearRemision({ ordenCorteId: o1.id, tipo: 'RECIBO', proceso: 'CONFECCION', terceroId: ID.WIG, fecha: '2026-11-10', lineas: lineas(['10', 4]) }),
+      crearRemision({ ordenCorteId: o1.id, tipo: 'RECIBO', proceso: 'CONFECCION', terceroId: ID.WIG, fecha: '2026-11-12', lineas: lineas(['10', 5, undefined, 1]) }),
+      crearRemision({ ordenCorteId: o2.id, tipo: 'ENVIO', proceso: 'CONFECCION', terceroId: ID.WIG, fecha: '2026-11-03', lineas: lineas(['12', 5]) }),
+      crearRemision({ ordenCorteId: o2.id, tipo: 'RECIBO', proceso: 'CONFECCION', terceroId: ID.WIG, fecha: '2026-11-11', lineas: lineas(['12', 3]), cierraEnvio: true }),
     ]
     const l = liquidarTercero(ID.WIG, ...NOV, [o1, o2], rs, [], m, { costoReposicion: 25000 })
     expect(l.lineas.map((x) => [x.codigoSatelite, x.fechaRecibo, x.unidades, x.subtotal])).toEqual([

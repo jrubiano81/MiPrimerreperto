@@ -37,6 +37,8 @@ export default function FormEnvio(props: { ctx: Ctx; proceso: Proceso; onGuardad
   // Líneas de la remisión
   const lineas: LineaRemision[] = []
   const errores: string[] = []
+  /** Pasarse de lo disponible: lo bloquea el dominio; esto solo se muestra si el dominio no responde. */
+  const respaldo: string[] = []
   if (esTinto) {
     for (const t of tallas) {
       let suma = 0
@@ -45,7 +47,7 @@ export default function FormEnvio(props: { ctx: Ctx; proceso: Proceso; onGuardad
         if (n > 0) { lineas.push({ talla: t, tono: tono.cod, cantidad: n }); suma += n }
       }
       const max = dispTinto[t] ?? 0
-      if (suma > max) errores.push(`Talla ${t}: repartiste ${suma} en tonos y solo hay ${max}.`)
+      if (suma > max) respaldo.push(`Talla ${t}: repartiste ${suma} en tonos y solo hay ${max}.`)
     }
   } else {
     for (const [k, c] of Object.entries(valores)) {
@@ -55,7 +57,7 @@ export default function FormEnvio(props: { ctx: Ctx; proceso: Proceso; onGuardad
         if (n <= 0) continue
         lineas.push({ talla: t, ...(tono ? { tono } : {}), cantidad: n })
         const max = disponible[k]?.[t] ?? 0
-        if (n > max) errores.push(`${etiquetaClave(m, k)} talla ${t}: escribiste ${n} y solo hay ${max}.`)
+        if (n > max) respaldo.push(`${etiquetaClave(m, k)} talla ${t}: escribiste ${n} y solo hay ${max}.`)
       }
     }
   }
@@ -127,6 +129,7 @@ export default function FormEnvio(props: { ctx: Ctx; proceso: Proceso; onGuardad
       </>
     ),
     errores,
+    respaldo,
   }
 
   const totalDisponible = sumaMapa(disponible)
@@ -291,8 +294,7 @@ function InsumosFicha(props: {
           <table>
             <thead>
               <tr>
-                <th>Insumo</th><th className="n">Entregas</th><th className="n">En bodega</th><th className="n">Queda</th>
-                <th className="n">Falta lote</th><th></th>
+                <th>Insumo</th><th className="n">Entregas</th><th className="n">Bodega → queda</th><th></th>
               </tr>
             </thead>
             <tbody>
@@ -302,17 +304,23 @@ function InsumosFicha(props: {
                 const p = pendLote.get(f.insumoId)
                 return (
                   <tr key={f.insumoId}>
-                    <td style={{ minWidth: 150 }}>
+                    <td style={{ minWidth: 120 }}>
                       {f.nombre}
                       {f.extra && <span className="muted"> (agregado)</span>}
-                      {!f.extra && f.cantidad !== f.propuesto && <><br /><span className="muted">calculado {num(f.propuesto)}</span></>}
+                      <br />
+                      <span className="muted" style={{ fontSize: 13 }}>
+                        {!f.extra && f.cantidad !== f.propuesto ? `calculado ${num(f.propuesto)} · ` : ''}
+                        {p ? `falta en el lote ${num(p.pendiente)}` : 'fuera de la ficha'}
+                      </span>
                     </td>
                     <td className="n"><NumInput value={f.cantidad} label={`Cantidad ${f.nombre}`} onChange={(n) => props.onCantidad(f, n)} /></td>
-                    <td className="n">{st ? `${num(st.saldo)} ${unidad(f.insumoId)}` : '—'}</td>
-                    <td className="n" style={queda !== undefined && queda < 0 ? { color: 'var(--bad)', fontWeight: 800 } : undefined}>
-                      {queda !== undefined ? num(queda) : '—'}
+                    <td className="n" style={{ whiteSpace: 'nowrap' }}>
+                      {st ? <>
+                        {num(st.saldo)} → <b style={queda !== undefined && queda < 0 ? { color: 'var(--bad)' } : undefined}>{num(queda ?? 0)}</b>
+                        {unidad(f.insumoId) !== 'und' && <span className="muted"> {unidad(f.insumoId)}</span>}
+                        {queda !== undefined && queda < 0 && <><br /><span style={{ color: 'var(--bad)', fontWeight: 800, fontSize: 13 }}>NO ALCANZA</span></>}
+                      </> : '—'}
                     </td>
-                    <td className="n muted">{p ? num(p.pendiente) : '—'}</td>
                     <td>
                       <button className="btn danger" aria-label={`Quitar ${f.nombre}`} onClick={() => props.onQuitar(f)}>✕</button>
                     </td>
@@ -332,7 +340,7 @@ function InsumosFicha(props: {
       {!stock && filas.length > 0 && <p className="muted">El saldo de inventario aún no está disponible.</p>}
       <div className={s.acciones} style={{ marginTop: 8 }}>
         {otros.length > 0 && (
-          <select aria-label="Agregar otro insumo" value="" onChange={(e) => e.target.value && props.onAgregar(e.target.value)}>
+          <select aria-label="Agregar otro insumo" style={{ minWidth: 0 }} value="" onChange={(e) => e.target.value && props.onAgregar(e.target.value)}>
             <option value="">+ Agregar otro insumo del inventario…</option>
             {otros.map((i) => <option key={i.id} value={i.id}>{i.nombre}</option>)}
           </select>

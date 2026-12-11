@@ -1,20 +1,16 @@
 import { useState, type FormEvent } from 'react'
 import { validarPrefijo } from '../../domain/consecutivo'
-import {
-  BASES, type Base, type Categoria, type Proceso, type Referencia, type Tela, type Tercero, type TipoTercero, type Tono,
-} from '../../domain/types'
+import type { Insumo, Proceso, Tela, Tercero, TipoInsumo, TipoTercero, Tono } from '../../domain/types'
 import type { Datos } from '../hooks'
-import { NOMBRE_BASE, NOMBRE_PROCESO } from '../format'
-import {
-  CATEGORIAS, leerEntero, leerNumero, PROCESOS_DE_TIPO, siguienteCodigo, textoError, ultimoCodigo,
-} from './util'
+import { NOMBRE_PROCESO, NOMBRE_TIPO_INSUMO } from '../format'
+import { leerEntero, leerNumero, PROCESOS_DE_TIPO, siguienteCodigo, textoError, ultimoCodigo } from './util'
 import s from './cortes.module.css'
 
-const str = (v: number | undefined) => (v === undefined ? '' : String(v))
-const dec = (v: number | undefined) => (v === undefined ? '' : String(v).replace('.', ','))
+export const str = (v: number | undefined) => (v === undefined ? '' : String(v))
+export const dec = (v: number | undefined) => (v === undefined ? '' : String(v).replace('.', ','))
 
 /** Botones Guardar/Cancelar y el error del repo. */
-function Pie({ error, guardando, onCancelar }: { error: string | null; guardando: boolean; onCancelar: () => void }) {
+export function Pie({ error, guardando, onCancelar }: { error: string | null; guardando: boolean; onCancelar: () => void }) {
   return (
     <>
       {error && <p className="err" role="alert">{error}</p>}
@@ -27,7 +23,7 @@ function Pie({ error, guardando, onCancelar }: { error: string | null; guardando
 }
 
 /** Envuelve el guardado: muestra el error del repo o cierra el formulario. */
-function useGuardar(onListo: () => void) {
+export function useGuardar(onListo: () => void) {
   const [error, setError] = useState<string | null>(null)
   const [guardando, setGuardando] = useState(false)
   const guardar = async (f: () => Promise<unknown>) => {
@@ -141,72 +137,15 @@ export function FormTercero(props: { datos: Datos; tipo: TipoTercero; tercero?: 
   )
 }
 
-// ---------------------------------------------------------------- Referencias
-
-export function FormReferencia(props: { datos: Datos; referencia?: Referencia; onListo: () => void }) {
-  const { datos, referencia: r, onListo } = props
-  const [cod, setCod] = useState(r?.cod ?? '')
-  const [nombre, setNombre] = useState(r?.nombre ?? '')
-  const [categoria, setCategoria] = useState<Categoria>(r?.categoria ?? 'PT')
-  const [tallas, setTallas] = useState(r?.tallas.join(', ') ?? '06, 08, 10, 12, 14, 16')
-  const [consumo, setConsumo] = useState(dec(r?.consumoTelaM))
-  const [mayor, setMayor] = useState(str(r?.precioMayor))
-  const [detal, setDetal] = useState(str(r?.precioDetal))
-  const [activo, setActivo] = useState(r?.activo ?? true)
-  const { error, setError, guardando, guardar } = useGuardar(onListo)
-
-  const enviar = (e: FormEvent) => {
-    e.preventDefault()
-    const c = cod.trim().toUpperCase()
-    if (!r && datos.maestros.referencias.some((x) => x.cod === c)) {
-      setError(`Ya existe la referencia ${c}. Edítala en la lista.`)
-      return
-    }
-    const nueva: Referencia = {
-      cod: c,
-      nombre: nombre.trim(),
-      categoria,
-      tallas: tallas.split(/[,\s]+/).map((t) => t.trim().toUpperCase()).filter(Boolean),
-      consumoTelaM: leerNumero(consumo),
-      precioMayor: leerEntero(mayor) ?? 0,
-      precioDetal: leerEntero(detal) ?? 0,
-      activo,
-    }
-    void guardar(() => datos.repo.guardarReferencia(nueva))
-  }
-
-  return (
-    <form className="panel" onSubmit={enviar}>
-      <h3 style={{ marginTop: 0 }}>{r ? `Editar ${r.nombre}` : 'Nueva referencia'}</h3>
-      <div className={s.grid2}>
-        <label>Código<input value={cod} maxLength={4} disabled={!!r} onChange={(e) => setCod(e.target.value.toUpperCase())} placeholder="SK" /></label>
-        <label>Nombre<input value={nombre} onChange={(e) => setNombre(e.target.value)} /></label>
-        <label>
-          Categoría
-          <select value={categoria} onChange={(e) => setCategoria(e.target.value as Categoria)}>
-            {(Object.keys(CATEGORIAS) as Categoria[]).map((c) => <option key={c} value={c}>{c} · {CATEGORIAS[c]}</option>)}
-          </select>
-        </label>
-        <label>Tallas (separadas por coma)<input value={tallas} onChange={(e) => setTallas(e.target.value)} /></label>
-        <label>Consumo de tela (m por prenda)<input inputMode="decimal" value={consumo} onChange={(e) => setConsumo(e.target.value)} /></label>
-        <label>Precio mayor ($)<input inputMode="numeric" value={mayor} onChange={(e) => setMayor(e.target.value)} /></label>
-        <label>Precio detal ($)<input inputMode="numeric" value={detal} onChange={(e) => setDetal(e.target.value)} /></label>
-        <label className={s.check}><input type="checkbox" checked={activo} onChange={(e) => setActivo(e.target.checked)} /> Activa</label>
-      </div>
-      <Pie error={error} guardando={guardando} onCancelar={onListo} />
-    </form>
-  )
-}
-
 // ---------------------------------------------------------------- Tonos
 
 export function FormTono(props: { datos: Datos; tono?: Tono; onListo: () => void }) {
   const { datos, tono: t, onListo } = props
   const [cod, setCod] = useState(t?.cod ?? '')
   const [nombre, setNombre] = useState(t?.nombre ?? '')
-  const [bases, setBases] = useState<Base[]>(t?.bases ?? ['INDIGO'])
   const [proceso, setProceso] = useState(t?.proceso ?? '')
   const [costo, setCosto] = useState(str(t?.costoEstimado))
+  const [activo, setActivo] = useState(t?.activo ?? true)
   const { error, setError, guardando, guardar } = useGuardar(onListo)
 
   const enviar = (e: FormEvent) => {
@@ -217,7 +156,7 @@ export function FormTono(props: { datos: Datos; tono?: Tono; onListo: () => void
       return
     }
     void guardar(() => datos.repo.guardarTono({
-      cod: c, nombre: nombre.trim(), bases, proceso: proceso.trim() || undefined, costoEstimado: leerEntero(costo),
+      ...(t ?? {}), cod: c, nombre: nombre.trim(), proceso: proceso.trim() || undefined, costoEstimado: leerEntero(costo), activo,
     }))
   }
 
@@ -229,18 +168,11 @@ export function FormTono(props: { datos: Datos; tono?: Tono; onListo: () => void
         <label>Nombre<input value={nombre} onChange={(e) => setNombre(e.target.value)} /></label>
         <label>Proceso<input value={proceso} onChange={(e) => setProceso(e.target.value)} placeholder="Stone wash moderado" /></label>
         <label>Costo estimado ($)<input inputMode="numeric" value={costo} onChange={(e) => setCosto(e.target.value)} /></label>
+        <label className={s.check}>
+          <input type="checkbox" checked={activo} onChange={(e) => setActivo(e.target.checked)} /> Activo (se puede mandar a tintorería)
+        </label>
       </div>
-      <p className="muted" style={{ marginBottom: 4 }}>Se puede sacar desde la base:</p>
-      <div className={s.acciones} style={{ marginTop: 0 }}>
-        {BASES.map((b) => (
-          <label key={b} className={s.check}>
-            <input
-              type="checkbox" checked={bases.includes(b)}
-              onChange={(e) => setBases(e.target.checked ? [...bases, b] : bases.filter((x) => x !== b))}
-            /> {NOMBRE_BASE[b]}
-          </label>
-        ))}
-      </div>
+      <p className="muted" style={{ fontSize: 14 }}>Cualquier tono activo se puede sacar de cualquier tela: se escoge en el envío a tintorería.</p>
       <Pie error={error} guardando={guardando} onCancelar={onListo} />
     </form>
   )
@@ -248,12 +180,16 @@ export function FormTono(props: { datos: Datos; tono?: Tono; onListo: () => void
 
 // ---------------------------------------------------------------- Telas
 
+const COLORES_TELA = ['Azul', 'Negra', 'Cruda', 'Blanca']
+
 export function FormTela(props: { datos: Datos; tela?: Tela; onListo: () => void }) {
   const { datos, tela: t, onListo } = props
   const [nombre, setNombre] = useState(t?.nombre ?? '')
-  const [base, setBase] = useState<Base>(t?.base ?? 'INDIGO')
+  const [color, setColor] = useState(t?.color ?? 'Azul')
+  const [composicion, setComposicion] = useState(t?.composicion ?? '')
   const [ancho, setAncho] = useState(dec(t?.anchoM))
   const [precio, setPrecio] = useState(str(t?.precioMetro))
+  const [minimo, setMinimo] = useState(dec(t?.stockMinimoM))
   const [proveedor, setProveedor] = useState(t?.proveedor ?? 'Invertex')
   const [activo, setActivo] = useState(t?.activo ?? true)
   const { error, guardando, guardar } = useGuardar(onListo)
@@ -261,7 +197,9 @@ export function FormTela(props: { datos: Datos; tela?: Tela; onListo: () => void
   const enviar = (e: FormEvent) => {
     e.preventDefault()
     void guardar(() => datos.repo.guardarTela({
-      id: t?.id ?? '', nombre: nombre.trim(), base, anchoM: leerNumero(ancho), precioMetro: leerEntero(precio),
+      ...(t ?? {}),
+      id: t?.id ?? '', nombre: nombre.trim(), color: color.trim() || undefined, composicion: composicion.trim() || undefined,
+      anchoM: leerNumero(ancho), precioMetro: leerEntero(precio), stockMinimoM: leerNumero(minimo),
       proveedor: proveedor.trim() || undefined, activo,
     }))
   }
@@ -272,16 +210,100 @@ export function FormTela(props: { datos: Datos; tela?: Tela; onListo: () => void
       <div className={s.grid2}>
         <label style={{ gridColumn: '1 / -1' }}>Nombre<input value={nombre} onChange={(e) => setNombre(e.target.value)} placeholder="Magnun Azul 12.75 Onz" /></label>
         <label>
-          Base
-          <select value={base} onChange={(e) => setBase(e.target.value as Base)}>
-            {BASES.map((b) => <option key={b} value={b}>{NOMBRE_BASE[b]}</option>)}
-          </select>
+          Color (como llega del proveedor)
+          <input list="colores-tela" value={color} onChange={(e) => setColor(e.target.value)} />
+          <datalist id="colores-tela">{COLORES_TELA.map((c) => <option key={c} value={c} />)}</datalist>
         </label>
-        <label>Ancho (m)<input inputMode="decimal" value={ancho} onChange={(e) => setAncho(e.target.value)} /></label>
+        <label>Composición<input value={composicion} onChange={(e) => setComposicion(e.target.value)} placeholder="99% algodón 1% spandex" /></label>
+        <label>Ancho nominal (m)<input inputMode="decimal" value={ancho} onChange={(e) => setAncho(e.target.value)} /></label>
         <label>Precio por metro ($)<input inputMode="numeric" value={precio} onChange={(e) => setPrecio(e.target.value)} /></label>
+        <label>Stock mínimo (m)<input inputMode="decimal" value={minimo} onChange={(e) => setMinimo(e.target.value)} placeholder="Avisar cuando quede menos" /></label>
         <label>Proveedor<input value={proveedor} onChange={(e) => setProveedor(e.target.value)} /></label>
         <label className={s.check}><input type="checkbox" checked={activo} onChange={(e) => setActivo(e.target.checked)} /> Activa</label>
       </div>
+      <p className="muted" style={{ fontSize: 14 }}>
+        El ancho real para el trazo sale del promedio de los rollos medidos en bodega; este es el que dice el proveedor.
+      </p>
+      <Pie error={error} guardando={guardando} onCancelar={onListo} />
+    </form>
+  )
+}
+
+// ---------------------------------------------------------------- Insumos
+
+const UNIDADES: Insumo['unidad'][] = ['und', 'm', 'cono', 'kg']
+const ENTREGA: Proceso[] = ['CONFECCION', 'GARRA', 'ACABADO']
+
+export function FormInsumo(props: { datos: Datos; insumo?: Insumo; onListo: () => void }) {
+  const { datos, insumo: x, onListo } = props
+  const [id, setId] = useState(x?.id ?? '')
+  const [nombre, setNombre] = useState(x?.nombre ?? '')
+  const [tipo, setTipo] = useState<TipoInsumo>(x?.tipo ?? 'OTRO')
+  const [color, setColor] = useState(x?.color ?? '')
+  const [largo, setLargo] = useState(dec(x?.largoCm))
+  const [unidad, setUnidad] = useState<Insumo['unidad']>(x?.unidad ?? 'und')
+  const [costo, setCosto] = useState(str(x?.costoUnitario))
+  const [proveedor, setProveedor] = useState(x?.proveedor ?? '')
+  const [minimo, setMinimo] = useState(dec(x?.stockMinimo))
+  const [entrega, setEntrega] = useState<Proceso>(x?.seEntregaEn ?? 'CONFECCION')
+  const [activo, setActivo] = useState(x?.activo ?? true)
+  const { error, setError, guardando, guardar } = useGuardar(onListo)
+
+  const enviar = (e: FormEvent) => {
+    e.preventDefault()
+    const codigo = id.trim().toUpperCase()
+    if (!x && codigo && datos.maestros.insumos.some((i) => i.id === codigo)) {
+      setError(`Ya existe el insumo ${codigo}. Edítalo en la lista.`)
+      return
+    }
+    void guardar(() => datos.repo.guardarInsumo({
+      ...(x ?? {}),
+      id: codigo, nombre: nombre.trim(), tipo, color: color.trim() || undefined, largoCm: leerNumero(largo), unidad,
+      costoUnitario: leerEntero(costo), proveedor: proveedor.trim() || undefined, stockMinimo: leerNumero(minimo),
+      seEntregaEn: entrega, activo,
+    }))
+  }
+
+  return (
+    <form className="panel" onSubmit={enviar}>
+      <h3 style={{ marginTop: 0 }}>{x ? `Editar ${x.nombre}` : 'Nuevo insumo'}</h3>
+      <div className={s.grid2}>
+        <label>
+          Código
+          <input
+            value={id} maxLength={24} disabled={!!x} autoCapitalize="characters" placeholder="CRE-AZ-18 (o vacío: sale del nombre)"
+            onChange={(e) => setId(e.target.value.toUpperCase().replace(/[^A-Z0-9-]/g, ''))}
+          />
+        </label>
+        <label>Nombre<input value={nombre} onChange={(e) => setNombre(e.target.value)} placeholder="Cremallera azul 18 cm" required /></label>
+        <label>
+          Tipo
+          <select value={tipo} onChange={(e) => setTipo(e.target.value as TipoInsumo)}>
+            {(Object.keys(NOMBRE_TIPO_INSUMO) as TipoInsumo[]).map((t) => <option key={t} value={t}>{NOMBRE_TIPO_INSUMO[t]}</option>)}
+          </select>
+        </label>
+        <label>Color<input value={color} onChange={(e) => setColor(e.target.value)} placeholder="Azul, Negra…" /></label>
+        <label>Largo (cm)<input inputMode="decimal" value={largo} onChange={(e) => setLargo(e.target.value)} /></label>
+        <label>
+          Unidad
+          <select value={unidad} onChange={(e) => setUnidad(e.target.value as Insumo['unidad'])}>
+            {UNIDADES.map((u) => <option key={u} value={u}>{u}</option>)}
+          </select>
+        </label>
+        <label>Costo por unidad ($)<input inputMode="numeric" value={costo} onChange={(e) => setCosto(e.target.value)} /></label>
+        <label>Proveedor<input value={proveedor} onChange={(e) => setProveedor(e.target.value)} /></label>
+        <label>Stock mínimo<input inputMode="decimal" value={minimo} onChange={(e) => setMinimo(e.target.value)} placeholder="Avisar cuando quede menos" /></label>
+        <label>
+          Se entrega con el lote en
+          <select value={entrega} onChange={(e) => setEntrega(e.target.value as Proceso)}>
+            {ENTREGA.map((p) => <option key={p} value={p}>{NOMBRE_PROCESO[p]}</option>)}
+          </select>
+        </label>
+        <label className={s.check}><input type="checkbox" checked={activo} onChange={(e) => setActivo(e.target.checked)} /> Activo</label>
+      </div>
+      <p className="muted" style={{ fontSize: 14 }}>
+        Confección: va al satélite con el corte (cremallera, etiqueta, garra). Acabados: va al taller de acabados (botón, cartón).
+      </p>
       <Pie error={error} guardando={guardando} onCancelar={onListo} />
     </form>
   )

@@ -86,3 +86,9 @@ tr.rojoFila td { background: var(--bad-soft) }
   .filaImp:last-child { break-after: auto; page-break-after: auto }
   .etiqueta { box-shadow: none }
 }
+
+/* Enlaces con aspecto de botón y tablas compactas en el celular */
+.acciones > a, .cabecera a { text-decoration: none; color: var(--ink); display: inline-flex; align-items: center }
+.tabla td, .tabla th { white-space: nowrap }
+.tabla td.envuelve { white-space: normal; min-width: 150px }
+.mas { display: block; margin: 10px auto 0 }

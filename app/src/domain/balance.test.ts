@@ -8,14 +8,14 @@ import {
 const proc = (b: ReturnType<typeof balanceLote>, p: string) => b.procesos.find((x) => x.proceso === p)!
 
 describe('totalCurva', () => {
-  it('suma todas las bases y tallas', () => {
+  it('suma todas las tallas', () => {
     expect(totalCurva(ORDEN_WA001.curva)).toBe(140)
     expect(totalCurva({})).toBe(0)
-    expect(totalCurva({ APT: { S: 3, M: 0 } })).toBe(3)
+    expect(totalCurva({ S: 3, M: 0 })).toBe(3)
   })
 })
 
-describe('balanceLote — caso real WA001 Skinny (índigo y negro)', () => {
+describe('balanceLote — caso real WA001 Skinny (Velvet Azul)', () => {
   it('recién cortado: CORTADO, en CORTE, todo disponible para confección', () => {
     const b = balanceLote(ORDEN_WA001, [], [], [], '2026-11-02')
     expect(b.ordenCorteId).toBe(ORDEN_WA001.id)
@@ -127,16 +127,16 @@ describe('balanceLote — caso real WA001 Skinny (índigo y negro)', () => {
 })
 
 describe('balanceLote — recibos parciales, cierres y rutas', () => {
-  const orden = crearOrden({ curva: { INDIGO: { '10': 30 }, NEGRO: { '10': 10 } }, fecha: '2026-11-01' })
+  const orden = crearOrden({ curva: { '10': 30, '12': 10 }, fecha: '2026-11-01' })
   const envio = crearRemision({
     ordenCorteId: orden.id, tipo: 'ENVIO', proceso: 'CONFECCION', terceroId: ID.WA, fecha: '2026-11-02',
-    lineas: lineas(['10', 'INDIGO', 30], ['10', 'NEGRO', 10]),
+    lineas: lineas(['10', 30], ['12', 10]),
   })
 
   it('recibo parcial sin cierre: no hay faltante, el resto sigue en poder', () => {
     const r = crearRemision({
       ordenCorteId: orden.id, tipo: 'RECIBO', proceso: 'CONFECCION', terceroId: ID.WA, fecha: '2026-11-10',
-      lineas: lineas(['10', 'INDIGO', 20, undefined, 2]),
+      lineas: lineas(['10', 20, undefined, 2]),
     })
     const b = balanceLote(orden, [envio, r], [], [], '2026-11-12')
     const c = proc(b, 'CONFECCION')
@@ -153,11 +153,11 @@ describe('balanceLote — recibos parciales, cierres y rutas', () => {
   it('un recibo de cierre pasa todo lo pendiente a faltante, aunque no traiga esa talla', () => {
     const r1 = crearRemision({
       ordenCorteId: orden.id, tipo: 'RECIBO', proceso: 'CONFECCION', terceroId: ID.WA, fecha: '2026-11-10',
-      lineas: lineas(['10', 'INDIGO', 30]),
+      lineas: lineas(['10', 30]),
     })
     const r2 = crearRemision({
       ordenCorteId: orden.id, tipo: 'RECIBO', proceso: 'CONFECCION', terceroId: ID.WA, fecha: '2026-11-15',
-      lineas: lineas(['10', 'NEGRO', 6]), cierraEnvio: true,
+      lineas: lineas(['12', 6]), cierraEnvio: true,
     })
     const b = balanceLote(orden, [r2, envio, r1], [], [], '2026-11-20')
     expect(proc(b, 'CONFECCION')).toMatchObject({ recibido: 36, faltante: 4, enPoder: 0, ultimaFechaRecibo: '2026-11-15' })
@@ -167,19 +167,19 @@ describe('balanceLote — recibos parciales, cierres y rutas', () => {
   it('tintorería repartida en dos envíos al mismo tercero: el cierre solo afecta lo enviado antes', () => {
     const rc = crearRemision({
       ordenCorteId: orden.id, tipo: 'RECIBO', proceso: 'CONFECCION', terceroId: ID.WA, fecha: '2026-11-10',
-      lineas: lineas(['10', 'INDIGO', 30], ['10', 'NEGRO', 10]), cierraEnvio: true,
+      lineas: lineas(['10', 30], ['12', 10]), cierraEnvio: true,
     })
     const t1 = crearRemision({
       ordenCorteId: orden.id, tipo: 'ENVIO', proceso: 'TINTORERIA', terceroId: ID.CALIFORNIA, fecha: '2026-11-11',
-      lineas: lineas(['10', 'INDIGO', 15, 'IN']),
+      lineas: lineas(['10', 15, 'IN']),
     })
     const t1r = crearRemision({
       ordenCorteId: orden.id, tipo: 'RECIBO', proceso: 'TINTORERIA', terceroId: ID.CALIFORNIA, fecha: '2026-11-14',
-      lineas: lineas(['10', 'INDIGO', 14, 'IN']), cierraEnvio: true,
+      lineas: lineas(['10', 14, 'IN']), cierraEnvio: true,
     })
     const t2 = crearRemision({
       ordenCorteId: orden.id, tipo: 'ENVIO', proceso: 'TINTORERIA', terceroId: ID.CALIFORNIA, fecha: '2026-11-15',
-      lineas: lineas(['10', 'INDIGO', 15, 'FM'], ['10', 'NEGRO', 10, 'GF']),
+      lineas: lineas(['10', 15, 'FM'], ['12', 10, 'GF']),
     })
     const b = balanceLote(orden, [envio, rc, t1, t1r, t2], [], [], '2026-11-16')
     expect(proc(b, 'TINTORERIA')).toMatchObject({ enviado: 40, recibido: 14, faltante: 1, enPoder: 25, disponibleParaEnviar: 0 })
@@ -187,13 +187,13 @@ describe('balanceLote — recibos parciales, cierres y rutas', () => {
   })
 
   it('ruta con GARRA: la garra la hace otro satélite y se mide por tono', () => {
-    const o = crearOrden({ curva: { NEGRO: { '12': 10 } }, ruta: ['CONFECCION', 'TINTORERIA', 'GARRA', 'ACABADO'] })
+    const o = crearOrden({ curva: { '12': 10 }, ruta: ['CONFECCION', 'TINTORERIA', 'GARRA', 'ACABADO'] })
     const rs: Remision[] = [
-      crearRemision({ ordenCorteId: o.id, tipo: 'ENVIO', proceso: 'CONFECCION', terceroId: ID.WA, fecha: '2026-11-02', lineas: lineas(['12', 'NEGRO', 10]) }),
-      crearRemision({ ordenCorteId: o.id, tipo: 'RECIBO', proceso: 'CONFECCION', terceroId: ID.WA, fecha: '2026-11-10', lineas: lineas(['12', 'NEGRO', 10]) }),
-      crearRemision({ ordenCorteId: o.id, tipo: 'ENVIO', proceso: 'TINTORERIA', terceroId: ID.CALIFORNIA, fecha: '2026-11-11', lineas: lineas(['12', 'NEGRO', 6, 'NG'], ['12', 'NEGRO', 4, 'GR']) }),
-      crearRemision({ ordenCorteId: o.id, tipo: 'RECIBO', proceso: 'TINTORERIA', terceroId: ID.CALIFORNIA, fecha: '2026-11-15', lineas: lineas(['12', 'NEGRO', 6, 'NG'], ['12', 'NEGRO', 4, 'GR']) }),
-      crearRemision({ ordenCorteId: o.id, tipo: 'ENVIO', proceso: 'GARRA', terceroId: ID.WIG, fecha: '2026-11-16', lineas: lineas(['12', 'NEGRO', 6, 'NG']) }),
+      crearRemision({ ordenCorteId: o.id, tipo: 'ENVIO', proceso: 'CONFECCION', terceroId: ID.WA, fecha: '2026-11-02', lineas: lineas(['12', 10]) }),
+      crearRemision({ ordenCorteId: o.id, tipo: 'RECIBO', proceso: 'CONFECCION', terceroId: ID.WA, fecha: '2026-11-10', lineas: lineas(['12', 10]) }),
+      crearRemision({ ordenCorteId: o.id, tipo: 'ENVIO', proceso: 'TINTORERIA', terceroId: ID.CALIFORNIA, fecha: '2026-11-11', lineas: lineas(['12', 6, 'NG'], ['12', 4, 'GR']) }),
+      crearRemision({ ordenCorteId: o.id, tipo: 'RECIBO', proceso: 'TINTORERIA', terceroId: ID.CALIFORNIA, fecha: '2026-11-15', lineas: lineas(['12', 6, 'NG'], ['12', 4, 'GR']) }),
+      crearRemision({ ordenCorteId: o.id, tipo: 'ENVIO', proceso: 'GARRA', terceroId: ID.WIG, fecha: '2026-11-16', lineas: lineas(['12', 6, 'NG']) }),
     ]
     const b = balanceLote(o, rs, [], [], '2026-11-17')
     expect(proc(b, 'GARRA')).toMatchObject({ terceroId: ID.WIG, enPoder: 6, diasEnTercero: 1 })
@@ -203,12 +203,12 @@ describe('balanceLote — recibos parciales, cierres y rutas', () => {
   })
 
   it('EN_CALIDAD exige que no quede nada por enviar después del primer proceso', () => {
-    const o = crearOrden({ curva: { INDIGO: { '10': 10 } }, ruta: ['CONFECCION', 'ACABADO'] })
+    const o = crearOrden({ curva: { '10': 10 }, ruta: ['CONFECCION', 'ACABADO'] })
     const base = [
-      crearRemision({ ordenCorteId: o.id, tipo: 'ENVIO', proceso: 'CONFECCION', terceroId: ID.WA, fecha: '2026-11-02', lineas: lineas(['10', 'INDIGO', 10]) }),
-      crearRemision({ ordenCorteId: o.id, tipo: 'RECIBO', proceso: 'CONFECCION', terceroId: ID.WA, fecha: '2026-11-10', lineas: lineas(['10', 'INDIGO', 10]) }),
-      crearRemision({ ordenCorteId: o.id, tipo: 'ENVIO', proceso: 'ACABADO', terceroId: ID.ACABADOS, fecha: '2026-11-11', lineas: lineas(['10', 'INDIGO', 6]) }),
-      crearRemision({ ordenCorteId: o.id, tipo: 'RECIBO', proceso: 'ACABADO', terceroId: ID.ACABADOS, fecha: '2026-11-12', lineas: lineas(['10', 'INDIGO', 6]) }),
+      crearRemision({ ordenCorteId: o.id, tipo: 'ENVIO', proceso: 'CONFECCION', terceroId: ID.WA, fecha: '2026-11-02', lineas: lineas(['10', 10]) }),
+      crearRemision({ ordenCorteId: o.id, tipo: 'RECIBO', proceso: 'CONFECCION', terceroId: ID.WA, fecha: '2026-11-10', lineas: lineas(['10', 10]) }),
+      crearRemision({ ordenCorteId: o.id, tipo: 'ENVIO', proceso: 'ACABADO', terceroId: ID.ACABADOS, fecha: '2026-11-11', lineas: lineas(['10', 6]) }),
+      crearRemision({ ordenCorteId: o.id, tipo: 'RECIBO', proceso: 'ACABADO', terceroId: ID.ACABADOS, fecha: '2026-11-12', lineas: lineas(['10', 6]) }),
     ]
     const b = balanceLote(o, base, [], [], '2026-11-12')
     expect(b.pendienteCalidad).toBe(6)
@@ -223,9 +223,9 @@ describe('balanceLote — recibos parciales, cierres y rutas', () => {
   })
 
   it('todo faltante: TERMINADO sin nada revisado', () => {
-    const o = crearOrden({ curva: { INDIGO: { '10': 5 } } })
+    const o = crearOrden({ curva: { '10': 5 } })
     const rs = [
-      crearRemision({ ordenCorteId: o.id, tipo: 'ENVIO', proceso: 'CONFECCION', terceroId: ID.WA, fecha: '2026-11-02', lineas: lineas(['10', 'INDIGO', 5]) }),
+      crearRemision({ ordenCorteId: o.id, tipo: 'ENVIO', proceso: 'CONFECCION', terceroId: ID.WA, fecha: '2026-11-02', lineas: lineas(['10', 5]) }),
       crearRemision({ ordenCorteId: o.id, tipo: 'RECIBO', proceso: 'CONFECCION', terceroId: ID.WA, fecha: '2026-11-10', lineas: [], cierraEnvio: true }),
     ]
     const b = balanceLote(o, rs, [], [], '2026-11-12')

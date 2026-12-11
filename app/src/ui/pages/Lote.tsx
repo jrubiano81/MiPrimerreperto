@@ -243,13 +243,15 @@ function InsumosLote({ datos, orden }: { datos: Datos; orden: OrdenCorte }) {
         <div className="scroll">
           <table>
             <thead>
-              <tr><th>Insumo</th><th>Se entrega</th><th className="n">Requerido</th><th className="n">Entregado</th><th className="n">Pendiente</th></tr>
+              <tr><th>Insumo</th><th className="n">Pide</th><th className="n">Entregado</th><th className="n">Falta</th></tr>
             </thead>
             <tbody>
               {filas.map((f) => (
                 <tr key={f.insumoId}>
-                  <td>{f.nombre}</td>
-                  <td className="muted">{f.seEntregaEn ? NOMBRE_ENTREGA[f.seEntregaEn] : 'Fuera de ficha'}</td>
+                  <td>
+                    {f.nombre}<br />
+                    <span className="muted" style={{ fontSize: 13 }}>{f.seEntregaEn ? NOMBRE_ENTREGA[f.seEntregaEn] : 'Fuera de la ficha'}</span>
+                  </td>
                   <td className="n">{num(f.requerido)}{u(f.unidad)}</td>
                   <td className="n">{num(f.entregado)}{u(f.unidad)}</td>
                   <td className="n" style={f.pendiente > 0 ? { color: 'var(--copper)', fontWeight: 800 } : { color: 'var(--ok)' }}>

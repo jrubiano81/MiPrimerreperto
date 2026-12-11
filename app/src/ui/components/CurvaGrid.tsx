@@ -10,7 +10,7 @@ export interface FilaCurva {
 
 /**
  * Cuadrícula filas × tallas para escribir cantidades (curva). Muestra totales por fila y por talla.
- * Ej. filas = bases (Índigo/Negro/APT) en la orden de corte, o tonos en el envío a tintorería.
+ * Ej. una sola fila "Piezas" en la orden de corte, o tonos en el envío a tintorería.
  */
 export default function CurvaGrid(props: {
   tallas: Talla[]
@@ -18,7 +18,7 @@ export default function CurvaGrid(props: {
   valores: Record<string, Curva>
   onChange?: (v: Record<string, Curva>) => void
   soloLectura?: boolean
-  /** Máximo por talla sumando TODAS las filas (ej. lo disponible de una base que se reparte en tonos). */
+  /** Máximo por talla sumando TODAS las filas (ej. lo disponible de una talla que se reparte en tonos). */
   maxColumna?: Curva
 }) {
   const { tallas, filas, valores, onChange, soloLectura, maxColumna } = props

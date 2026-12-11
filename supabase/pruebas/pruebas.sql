@@ -1,32 +1,7 @@
--- Pruebas del esquema en un Postgres local. Cómo correrlas (ver supabase/pruebas/correr.sh):
---   createdb df_prueba; psql -d df_prueba -f 00_auth_falso.sql -f ../migrations/0001… 0002… 0003… -f ../seed.sql -f pruebas.sql
+-- Pruebas del esquema en un Postgres local (contrato v2, sin bases). Se corren con supabase/pruebas/correr.sh:
+--   00_auth_falso.sql → migraciones 0001…0004 → seed.sql → ayudantes.sql → pruebas.sql → pruebas_inventario.sql
 -- Si algo falla, psql se detiene con el mensaje (ON_ERROR_STOP).
-\set ON_ERROR_STOP on
-\set QUIET on
-\o /dev/null
 
--- Ayudante: ejecuta un SQL y exige que FALLE con un mensaje que contenga el patrón.
-create function pg_temp.debe_fallar(p_sql text, p_patron text) returns void language plpgsql as $$
-begin
-  begin
-    execute p_sql;
-  exception when others then
-    if sqlerrm ilike '%' || p_patron || '%' then
-      raise notice 'OK (falló como debía): %', sqlerrm;
-      return;
-    end if;
-    raise exception 'Falló con otro mensaje. Esperaba "%", llegó "%"', p_patron, sqlerrm;
-  end;
-  raise exception 'Debía fallar y no falló: %', p_sql;
-end $$;
-create function pg_temp.igual(p_real anyelement, p_esperado anyelement, p_que text) returns void language plpgsql as $$
-begin
-  if p_real is distinct from p_esperado then
-    raise exception 'FALLA %: esperaba %, llegó %', p_que, p_esperado, p_real;
-  end if;
-  raise notice 'OK %: %', p_que, p_real;
-end $$;
-grant execute on all functions in schema pg_temp to public;
 
 -- ---------- Usuarios ----------
 insert into auth.users (id, email) values
@@ -45,6 +20,8 @@ select pg_temp.debe_fallar($$select asignar_rol('bodega@df.co', 'jefe')$$, 'chec
 select pg_temp.igual((select count(*) from terceros where tipo = 'SATELITE'), 4::bigint, 'satélites');
 select pg_temp.igual((select count(*) from referencias), 15::bigint, 'referencias');
 select pg_temp.igual((select count(*) from tonos), 12::bigint, 'tonos');
+select pg_temp.igual((select count(*) from insumos), 11::bigint, 'insumos');
+select pg_temp.igual((select count(*) from codigos_barras), 1056::bigint, 'códigos de barras del catálogo');
 select pg_temp.igual((select count(*) from telas), 8::bigint, 'telas');
 select pg_temp.igual((select tarifas from terceros where id = 'sat-jsq'), '{"CONFECCION": 7500}'::jsonb, 'tarifa JSQ');
 
@@ -61,18 +38,20 @@ select pg_temp.igual(rol_actual(), 'produccion', 'rol actual');
 
 create temp table o (n int, fila ordenes_corte);
 insert into o select 1, crear_orden_corte('{"sateliteId":"sat-wa","fecha":"2026-12-10","referenciaCod":"SK",
-  "curva":{"INDIGO":{"06":10,"08":20}},"telaUsada":{"INDIGO":30.5},"unidadTela":"m","trazo":{"capas":45},
+  "curva":{"06":10,"08":20},"telaUsada":30.5,"unidadTela":"m","trazo":{"capas":45},
   "ruta":["CONFECCION","TINTORERIA","ACABADO"],"creadoPor":"Julián"}'::jsonb);
 insert into o select 2, crear_orden_corte('{"sateliteId":"sat-wa","fecha":"2026-12-10","referenciaCod":"AC",
-  "curva":{"NEGRO":{"10":5}},"telaUsada":{},"unidadTela":"m","trazo":{},"ruta":["CONFECCION","TINTORERIA","ACABADO"],"creadoPor":"Julián"}'::jsonb);
+  "curva":{"10":5},"unidadTela":"m","trazo":{},"ruta":["CONFECCION","TINTORERIA","ACABADO"],"creadoPor":"Julián"}'::jsonb);
 insert into o select 3, crear_orden_corte('{"sateliteId":"sat-wig","fecha":"2026-12-10","referenciaCod":"PL",
-  "curva":{"INDIGO":{"12":8}},"telaUsada":{},"unidadTela":"m","trazo":{},"ruta":["CONFECCION","TINTORERIA","ACABADO"],"creadoPor":"Julián"}'::jsonb);
+  "curva":{"12":8},"unidadTela":"m","trazo":{},"ruta":["CONFECCION","TINTORERIA","ACABADO"],"creadoPor":"Julián"}'::jsonb);
 select pg_temp.igual((select (fila).codigo_satelite from o where n = 1), 'WA001', 'primera en WA');
 select pg_temp.igual((select (fila).codigo_satelite from o where n = 2), 'WA002', 'segunda en WA');
 select pg_temp.igual((select (fila).codigo_satelite from o where n = 3), 'WIG001', 'primera en WIG');
 select pg_temp.igual((select string_agg((fila).numero::text, ',' order by n) from o), '1,2,3', 'número global');
 select pg_temp.igual((select (fila).estado from o where n = 1), 'CORTADO', 'estado inicial');
-select pg_temp.igual((select (fila).curva from o where n = 1), '{"INDIGO":{"06":10,"08":20}}'::jsonb, 'curva guardada');
+select pg_temp.igual((select (fila).curva from o where n = 1), '{"06":10,"08":20}'::jsonb, 'curva guardada (por talla)');
+select pg_temp.igual((select (fila).tela_usada from o where n = 1), 30.5::numeric, 'tela usada es un número');
+select pg_temp.igual((select (fila).tela_usada from o where n = 2), null::numeric, 'sin tela usada queda vacía');
 
 select pg_temp.debe_fallar($$select crear_orden_corte('{"sateliteId":"tin-california","referenciaCod":"SK"}')$$, 'no es un satélite');
 select pg_temp.debe_fallar($$select crear_orden_corte('{"sateliteId":"no-existe","referenciaCod":"SK"}')$$, 'no existe');
@@ -91,15 +70,15 @@ update ordenes_corte set observaciones = 'Ojo con el tono' where codigo_satelite
 create temp table r (n int, fila remisiones);
 insert into r select 1, registrar_remision(jsonb_build_object('ordenCorteId', (select (fila).id from o where n = 1),
   'tipo','ENVIO','proceso','CONFECCION','terceroId','sat-wa','fecha','2026-12-10','fechaEstimadaRegreso','2027-01-09',
-  'lineas', '[{"talla":"06","base":"INDIGO","cantidad":10}]'::jsonb,
+  'lineas', '[{"talla":"06","cantidad":10}]'::jsonb,
   'insumos', '[{"insumo":"Cremallera 12 cm","detalle":"Azul","cantidad":10}]'::jsonb, 'registradoPor','Julián'));
 insert into r select 2, registrar_remision(jsonb_build_object('ordenCorteId', (select (fila).id from o where n = 3),
   'tipo','ENVIO','proceso','CONFECCION','terceroId','sat-wig','fecha','2026-12-10',
-  'lineas', '[{"talla":"12","base":"INDIGO","cantidad":8}]'::jsonb, 'registradoPor','Julián'));
+  'lineas', '[{"talla":"12","cantidad":8}]'::jsonb, 'registradoPor','Julián'));
 select pg_temp.igual((select string_agg((fila).numero::text, ',' order by n) from r), '1,2', 'número de remisión');
-select pg_temp.debe_fallar(format($$select registrar_remision('{"ordenCorteId":"%s","tipo":"ENVIO","proceso":"TINTORERIA","terceroId":"sat-wa","lineas":[{"talla":"06","base":"INDIGO","cantidad":1}]}')$$,
+select pg_temp.debe_fallar(format($$select registrar_remision('{"ordenCorteId":"%s","tipo":"ENVIO","proceso":"TINTORERIA","terceroId":"sat-wa","lineas":[{"talla":"06","cantidad":1}]}')$$,
   (select (fila).id from o where n = 1)), 'no hace');
-select pg_temp.debe_fallar(format($$select registrar_remision('{"ordenCorteId":"%s","tipo":"ENVIO","proceso":"GARRA","terceroId":"sat-wa","lineas":[{"talla":"06","base":"INDIGO","cantidad":1}]}')$$,
+select pg_temp.debe_fallar(format($$select registrar_remision('{"ordenCorteId":"%s","tipo":"ENVIO","proceso":"GARRA","terceroId":"sat-wa","lineas":[{"talla":"06","cantidad":1}]}')$$,
   (select (fila).id from o where n = 1)), 'no está en la ruta');
 select pg_temp.debe_fallar(format($$select registrar_remision('{"ordenCorteId":"%s","tipo":"ENVIO","proceso":"CONFECCION","terceroId":"sat-wa","lineas":[]}')$$,
   (select (fila).id from o where n = 1)), 'no tiene líneas');
@@ -111,7 +90,7 @@ select pg_temp.debe_fallar(format($$select reasignar_satelite('%s', 'sat-wim', '
 insert into o select 4, reasignar_satelite((select (fila).id from o where n = 2), 'sat-wig', 'Wilkin sin cupo', 'Julián');
 select pg_temp.igual((select (fila).codigo_satelite from o where n = 4), 'WIG002', 'reasignada a WIG');
 select pg_temp.igual((select (fila).numero from o where n = 4), 4, 'reasignada con número nuevo');
-select pg_temp.igual((select (fila).curva from o where n = 4), '{"NEGRO":{"10":5}}'::jsonb, 'copia la curva');
+select pg_temp.igual((select (fila).curva from o where n = 4), '{"10":5}'::jsonb, 'copia la curva');
 select pg_temp.igual((select estado from ordenes_corte where codigo_satelite = 'WA002'), 'ANULADO', 'WA002 anulada');
 select pg_temp.igual((select anulada ->> 'reemplazadaPorId' from ordenes_corte where codigo_satelite = 'WA002'),
   (select (fila).id from o where n = 4), 'WA002 apunta a su reemplazo');
@@ -119,10 +98,10 @@ select pg_temp.debe_fallar(format($$select reasignar_satelite('%s', 'sat-wim', '
   (select (fila).id from o where n = 2)), 'ya está anulada');
 select pg_temp.debe_fallar(format($$update ordenes_corte set anulada = null, estado = 'CORTADO' where id = '%s'$$,
   (select (fila).id from o where n = 2)), 'no se puede reactivar');
-select pg_temp.debe_fallar(format($$select registrar_remision('{"ordenCorteId":"%s","tipo":"ENVIO","proceso":"CONFECCION","terceroId":"sat-wa","lineas":[{"talla":"10","base":"NEGRO","cantidad":1}]}')$$,
+select pg_temp.debe_fallar(format($$select registrar_remision('{"ordenCorteId":"%s","tipo":"ENVIO","proceso":"CONFECCION","terceroId":"sat-wa","lineas":[{"talla":"10","cantidad":1}]}')$$,
   (select (fila).id from o where n = 2)), 'está anulada');
 -- El código WA002 no se reutiliza: la siguiente de WA es WA003
-insert into o select 5, crear_orden_corte('{"sateliteId":"sat-wa","fecha":"2026-12-11","referenciaCod":"SK","curva":{"INDIGO":{"06":1}}}'::jsonb);
+insert into o select 5, crear_orden_corte('{"sateliteId":"sat-wa","fecha":"2026-12-11","referenciaCod":"SK","curva":{"06":1}}'::jsonb);
 select pg_temp.igual((select (fila).codigo_satelite from o where n = 5), 'WA003', 'WA002 anulada no se reutiliza');
 
 -- Producción no registra calidad
@@ -139,6 +118,7 @@ insert into ingresos_bodega (orden_corte_id, fecha, bodega, lineas, registrado_p
   values ((select (fila).id from o where n = 1), current_date, 'BODEGA',
           '[{"talla":"06","tono":"MO","cantidad":9,"calidad":"PRIMERA"}]', 'Bodega');
 select pg_temp.igual((select count(*) from remisiones), 2::bigint, 'bodega ve remisiones');
+select pg_temp.igual((select count(*) from codigos_barras), 1056::bigint, 'el SKU del catálogo (PT-SK-06-MO) conserva su código: no se crean nuevos');
 select pg_temp.debe_fallar($$select crear_orden_corte('{"sateliteId":"sat-wa","referenciaCod":"SK"}')$$, 'no tiene permiso');
 
 -- ---------- Como VENDEDOR ----------
@@ -187,7 +167,7 @@ insert into ordenes_corte (numero, satelite_id, consecutivo_satelite, codigo_sat
   values (998, 'sat-jsq', 999, 'JSQ999', current_date, 'CF');
 set role authenticated;
 set request.jwt.claim.sub = '00000000-0000-0000-0000-00000000000b';
-select pg_temp.igual((select (crear_orden_corte('{"sateliteId":"sat-jsq","referenciaCod":"CF","curva":{"INDIGO":{"S":1}}}')).codigo_satelite), 'JSQ1000', 'después de 999 sigue 1000');
+select pg_temp.igual((select (crear_orden_corte('{"sateliteId":"sat-jsq","referenciaCod":"CF","curva":{"S":1}}')).codigo_satelite), 'JSQ1000', 'después de 999 sigue 1000');
 select pg_temp.igual((select max(numero) from ordenes_corte), 999, 'número global sigue max+1');
 reset role;
-\echo 'TODAS LAS PRUEBAS PASARON'
+\echo 'pruebas.sql: OK'

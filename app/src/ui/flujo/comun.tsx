@@ -219,7 +219,7 @@ function CodigosIngreso(props: { r: Resultado; ctx: Ctx }) {
           </tbody>
         </table>
       </div>
-      <Link className={`btn primary ${s.guardar}`} style={{ marginTop: 12, display: 'flex', alignItems: 'center', justifyContent: 'center', textDecoration: 'none' }}
+      <Link className={`btn primary ${s.guardar}`} style={{ marginTop: 12, display: 'flex', alignItems: 'center', justifyContent: 'center', textAlign: 'center', textDecoration: 'none' }}
         to={`/etiquetas?ingreso=${encodeURIComponent(ingreso.id)}`}>
         Imprimir etiquetas de este ingreso
       </Link>

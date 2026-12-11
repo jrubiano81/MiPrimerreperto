@@ -94,28 +94,27 @@ export function TabProducto({ datos, stock }: { datos: Datos; stock: StockProduc
         <p className="panel muted">{stock.length === 0 ? 'Aún no ha entrado producto terminado a bodega.' : 'Nada con esos filtros.'}</p>
       ) : (
         <div className="panel scroll" style={{ padding: 8 }}>
-          <table>
+          <table className={s.tabla}>
             <thead>
               <tr>
-                <th>SKU</th><th>Referencia</th><th>Talla</th><th>Tono</th><th>Calidad</th><th>Bodega</th>
-                <th className="n">Cant.</th><th>Código de barras</th>
+                <th>Prenda</th><th>Calidad</th><th className="n">Cant.</th><th>Bodega</th><th>Código de barras</th>
               </tr>
             </thead>
             <tbody>
               {filas.map((x) => (
                 <tr key={`${x.sku}|${x.bodega}`}>
-                  <td className="codigo" style={{ whiteSpace: 'nowrap' }}>{x.sku}</td>
-                  <td>{refPorCod.get(x.referenciaCod)?.nombre ?? x.referenciaCod}</td>
-                  <td>{x.talla}</td>
-                  <td>{nombreTono(x.tono)}</td>
+                  <td>
+                    <b>{refPorCod.get(x.referenciaCod)?.nombre ?? x.referenciaCod} T{x.talla}</b> · {nombreTono(x.tono)}
+                    <div className={`codigo ${s.peq}`}>{x.sku}</div>
+                  </td>
                   <td>{x.calidad === 'PRIMERA' ? <span className="chip ok">1ra</span> : <span className="chip cu">2da</span>}</td>
-                  <td style={{ whiteSpace: 'nowrap' }}>{nombreBodega(x.bodega)}</td>
                   <td className={`n ${x.cantidad < 0 ? s.rojo : ''}`}><b>{num(x.cantidad)}</b></td>
+                  <td>{nombreBodega(x.bodega)}</td>
                   <td style={{ fontFamily: 'monospace' }}>{x.codigoBarras ?? <span className="muted">sin código</span>}</td>
                 </tr>
               ))}
             </tbody>
-            <tfoot><tr><th colSpan={6}>Total</th><th className="n">{num(total)}</th><th></th></tr></tfoot>
+            <tfoot><tr><th colSpan={2}>Total</th><th className="n">{num(total)}</th><th colSpan={2}></th></tr></tfoot>
           </table>
         </div>
       )}

@@ -7,7 +7,7 @@ import { useDatos, type Datos } from '../hooks'
 import { intentar, textoError } from '../inventario/util'
 import { Etiqueta } from '../inventario/Etiqueta'
 import {
-  anchoFilaMm, armar, cargarConfig, guardarConfig, itemPrenda, itemRollo, itemsDeIngresos, juntar, leerSkusParam,
+  anchoFilaMm, armar, cargarConfig, partesSku, guardarConfig, itemPrenda, itemRollo, itemsDeIngresos, juntar, leerSkusParam,
   sanear, sku as skuDe, type Armado, type ItemEtiqueta,
 } from '../inventario/etiquetas'
 import s from '../inventario/inventario.module.css'
@@ -102,12 +102,13 @@ function PantallaEtiquetas({ datos }: { datos: Datos }) {
   }, [datos.codigos, asignados])
 
   // Asegura que todos los SKUs tengan código antes de imprimir (se asigna el siguiente de la serie).
-  const faltan = [...new Set(items.filter((i) => i.tipo === 'PRENDA').map((i) => (i as { sku: Sku }).sku))]
-    .filter((x) => !codigos.has(x) && !pedidos.current.has(x))
-  const claveFaltan = faltan.join(',')
+  // Solo SKUs de referencias que existen (un SKU mal escrito no debe gastar un número de la serie).
+  const refsValidas = new Set(datos.maestros.referencias.map((r) => r.cod))
+  const claveFaltan = [...new Set(items.flatMap((i) => (i.tipo === 'PRENDA' ? [i.sku] : [])))]
+    .filter((x) => !codigos.has(x) && refsValidas.has(partesSku(x)?.ref ?? '')).join(',')
   useEffect(() => {
-    if (!claveFaltan) return
-    const lista = claveFaltan.split(',')
+    const lista = claveFaltan.split(',').filter((x) => x && !pedidos.current.has(x))
+    if (lista.length === 0) return
     lista.forEach((x) => pedidos.current.add(x))
     datos.repo.asignarCodigosBarras(lista)
       .then((cs) => setAsignados((prev) => {

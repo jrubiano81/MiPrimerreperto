@@ -1,16 +1,18 @@
-import { useState } from 'react'
+import { useMemo, useState } from 'react'
+import { Link } from 'react-router-dom'
 import type { Repo } from '../../data/repo'
 import type { TipoTercero } from '../../domain/types'
 import { useDatos, type Datos } from '../hooks'
-import { money, NOMBRE_BASE, NOMBRE_PROCESO, num } from '../format'
-import { FormReferencia, FormTela, FormTercero, FormTono } from '../cortes/FormulariosMaestros'
-import { CATEGORIAS, PROCESOS_DE_TIPO, siguienteCodigo, textoError, ultimoCodigo } from '../cortes/util'
+import { metros, money, NOMBRE_PROCESO, NOMBRE_TIPO_INSUMO, num } from '../format'
+import { FormInsumo, FormTela, FormTercero, FormTono } from '../cortes/FormulariosMaestros'
+import { infoTelas, stockPorId } from '../cortes/materiales'
+import { decimal, PROCESOS_DE_TIPO, siguienteCodigo, textoError, ultimoCodigo } from '../cortes/util'
 import s from '../cortes/cortes.module.css'
 
-type Pestana = 'SATELITE' | 'TINTORERIA' | 'ACABADOS' | 'REFERENCIAS' | 'TONOS' | 'TELAS'
+type Pestana = 'SATELITE' | 'TINTORERIA' | 'ACABADOS' | 'TONOS' | 'TELAS' | 'INSUMOS'
 const PESTANAS: [Pestana, string][] = [
   ['SATELITE', 'Satélites'], ['TINTORERIA', 'Tintorerías'], ['ACABADOS', 'Acabados'],
-  ['REFERENCIAS', 'Referencias'], ['TONOS', 'Tonos'], ['TELAS', 'Telas'],
+  ['TONOS', 'Tonos'], ['TELAS', 'Telas'], ['INSUMOS', 'Insumos'],
 ]
 
 /** Edición abierta: '' = nuevo, id/cod = editar, null = ninguna. */
@@ -35,6 +37,9 @@ export default function Maestros() {
   return (
     <section className="page">
       <h1>Maestros</h1>
+      <p className="muted" style={{ marginTop: 0 }}>
+        Las referencias y su ficha técnica (qué insumos lleva cada prenda) están en <Link to="/referencias">Referencias</Link>.
+      </p>
       <div className={s.tabs} role="tablist">
         {PESTANAS.map(([p, t]) => (
           <button
@@ -47,9 +52,9 @@ export default function Maestros() {
       {(pestana === 'SATELITE' || pestana === 'TINTORERIA' || pestana === 'ACABADOS') && (
         <ListaTerceros datos={datos} tipo={pestana} edicion={edicion} setEdicion={setEdicion} cerrar={cerrar} />
       )}
-      {pestana === 'REFERENCIAS' && <ListaReferencias datos={datos} edicion={edicion} setEdicion={setEdicion} cerrar={cerrar} />}
       {pestana === 'TONOS' && <ListaTonos datos={datos} edicion={edicion} setEdicion={setEdicion} cerrar={cerrar} />}
       {pestana === 'TELAS' && <ListaTelas datos={datos} edicion={edicion} setEdicion={setEdicion} cerrar={cerrar} />}
+      {pestana === 'INSUMOS' && <ListaInsumos datos={datos} edicion={edicion} setEdicion={setEdicion} cerrar={cerrar} />}
 
       <Piloto datos={datos} />
     </section>
@@ -114,38 +119,6 @@ function ListaTerceros({ datos, tipo, edicion, setEdicion, cerrar }: PropsLista 
   )
 }
 
-// ---------------------------------------------------------------- Referencias
-
-function ListaReferencias({ datos, edicion, setEdicion, cerrar }: PropsLista) {
-  return (
-    <>
-      {edicion === '' ? <FormReferencia datos={datos} onListo={cerrar} /> : (
-        <BotonNuevo texto="Nueva referencia" onClick={() => setEdicion('')} />
-      )}
-      <div className="panel">
-        {datos.maestros.referencias.map((r) => edicion === r.cod ? (
-          <FormReferencia key={r.cod} datos={datos} referencia={r} onListo={cerrar} />
-        ) : (
-          <div key={r.cod} className={s.item}>
-            <div style={{ minWidth: 0, flex: 1 }}>
-              <div>
-                <span className="codigo">{r.categoria}-{r.cod}</span> <b>{r.nombre}</b>{' '}
-                {!r.activo && <span className="chip bad">Inactiva</span>}
-                {(!r.precioMayor || !r.precioDetal) && <span className="chip cu">Sin precio</span>}
-              </div>
-              <div className="muted" style={{ fontSize: 14 }}>
-                {CATEGORIAS[r.categoria]} · tallas {r.tallas.join(', ')} · mayor {money(r.precioMayor)} · detal {money(r.precioDetal)}
-                {r.consumoTelaM ? ` · ${String(r.consumoTelaM).replace('.', ',')} m` : ''}
-              </div>
-            </div>
-            <button type="button" className="btn" onClick={() => setEdicion(r.cod)}>Editar</button>
-          </div>
-        ))}
-      </div>
-    </>
-  )
-}
-
 // ---------------------------------------------------------------- Tonos
 
 function ListaTonos({ datos, edicion, setEdicion, cerrar }: PropsLista) {
@@ -160,11 +133,12 @@ function ListaTonos({ datos, edicion, setEdicion, cerrar }: PropsLista) {
         ) : (
           <div key={t.cod} className={s.item}>
             <div style={{ minWidth: 0, flex: 1 }}>
-              <div><span className="codigo">{t.cod}</span> <b>{t.nombre}</b></div>
+              <div>
+                <span className="codigo">{t.cod}</span> <b>{t.nombre}</b>{' '}
+                {t.activo === false && <span className="chip bad">Inactivo</span>}
+              </div>
               <div className="muted" style={{ fontSize: 14 }}>
-                Desde {t.bases.map((b) => NOMBRE_BASE[b]).join(' / ')}
-                {t.proceso ? ` · ${t.proceso}` : ''}
-                {t.costoEstimado !== undefined ? ` · ${money(t.costoEstimado)}` : ''}
+                {[t.proceso, t.costoEstimado !== undefined ? money(t.costoEstimado) : ''].filter(Boolean).join(' · ') || 'Sin proceso'}
               </div>
             </div>
             <button type="button" className="btn" onClick={() => setEdicion(t.cod)}>Editar</button>
@@ -178,6 +152,7 @@ function ListaTonos({ datos, edicion, setEdicion, cerrar }: PropsLista) {
 // ---------------------------------------------------------------- Telas
 
 function ListaTelas({ datos, edicion, setEdicion, cerrar }: PropsLista) {
+  const info = useMemo(() => infoTelas(datos), [datos])
   return (
     <>
       {edicion === '' ? <FormTela datos={datos} onListo={cerrar} /> : (
@@ -189,16 +164,71 @@ function ListaTelas({ datos, edicion, setEdicion, cerrar }: PropsLista) {
         ) : (
           <div key={t.id} className={s.item}>
             <div style={{ minWidth: 0, flex: 1 }}>
-              <div><b>{t.nombre}</b> <span className="chip">{NOMBRE_BASE[t.base]}</span> {!t.activo && <span className="chip bad">Inactiva</span>}</div>
+              <div>
+                <b>{t.nombre}</b> {t.color && <span className="chip">{t.color}</span>}{' '}
+                {!t.activo && <span className="chip bad">Inactiva</span>}
+              </div>
               <div className="muted" style={{ fontSize: 14 }}>
-                {t.anchoM ? `Ancho ${String(t.anchoM).replace('.', ',')} m` : 'Sin ancho'}
+                {t.anchoM ? `Ancho nominal ${decimal(t.anchoM)} m` : 'Sin ancho'}
+                {info.get(t.id)?.anchoPromedioM ? ` · real ${decimal(info.get(t.id)!.anchoPromedioM)} m` : ''}
                 {t.precioMetro !== undefined ? ` · ${money(t.precioMetro)}/m` : ''}
                 {t.proveedor ? ` · ${t.proveedor}` : ''}
+                {t.composicion ? ` · ${t.composicion}` : ''}
+              </div>
+              <div style={{ fontSize: 14 }}>
+                En bodega: <b>{metros(info.get(t.id)?.metros ?? 0)}</b> en {num(info.get(t.id)?.rollos ?? 0)} rollos
+                {t.stockMinimoM !== undefined ? ` · mínimo ${metros(t.stockMinimoM)}` : ''}
               </div>
             </div>
             <button type="button" className="btn" onClick={() => setEdicion(t.id)}>Editar</button>
           </div>
         ))}
+      </div>
+    </>
+  )
+}
+
+// ---------------------------------------------------------------- Insumos
+
+function ListaInsumos({ datos, edicion, setEdicion, cerrar }: PropsLista) {
+  const stock = useMemo(() => stockPorId(datos), [datos])
+  return (
+    <>
+      {edicion === '' ? <FormInsumo datos={datos} onListo={cerrar} /> : (
+        <BotonNuevo texto="Nuevo insumo" onClick={() => setEdicion('')} />
+      )}
+      <div className="panel">
+        {datos.maestros.insumos.length === 0 && <p className="muted">No hay insumos.</p>}
+        {datos.maestros.insumos.map((x) => {
+          if (edicion === x.id) return <FormInsumo key={x.id} datos={datos} insumo={x} onListo={cerrar} />
+          const st = stock.get(x.id)
+          return (
+            <div key={x.id} className={s.item}>
+              <div style={{ minWidth: 0, flex: 1 }}>
+                <div>
+                  <span className="codigo">{x.id}</span> <b>{x.nombre}</b>{' '}
+                  {!x.activo && <span className="chip bad">Inactivo</span>}
+                  {st?.bajoMinimo && <span className="chip bad">Bajo mínimo</span>}
+                  {x.costoUnitario === undefined && <span className="chip cu">Sin costo</span>}
+                </div>
+                <div className="muted" style={{ fontSize: 14 }}>
+                  {NOMBRE_TIPO_INSUMO[x.tipo]}
+                  {x.costoUnitario !== undefined ? ` · ${money(x.costoUnitario)}/${x.unidad}` : ''}
+                  {x.proveedor ? ` · ${x.proveedor}` : ''}
+                  {` · se entrega en ${NOMBRE_PROCESO[x.seEntregaEn ?? 'CONFECCION']}`}
+                </div>
+                {st && (
+                  <div style={{ fontSize: 14 }}>
+                    Saldo <b>{num(st.saldo)}</b> · comprometido {num(st.comprometido)} · disponible{' '}
+                    <b style={{ color: st.bajoMinimo ? 'var(--bad)' : undefined }}>{num(st.disponible)}</b>
+                    {x.stockMinimo !== undefined ? ` · mínimo ${num(x.stockMinimo)}` : ''}
+                  </div>
+                )}
+              </div>
+              <button type="button" className="btn" onClick={() => setEdicion(x.id)}>Editar</button>
+            </div>
+          )
+        })}
       </div>
     </>
   )
@@ -229,7 +259,7 @@ function Piloto({ datos }: { datos: Datos }) {
     const avisos = await local.cargarEjemplo()
     return avisos.length
       ? `Se cargaron los datos de ejemplo, pero algunos lotes no se completaron:\n${avisos.join('\n')}`
-      : 'Listo: se cargaron los maestros y 8 órdenes de ejemplo en distintas etapas.'
+      : 'Listo: se cargaron los maestros, rollos de tela, compras de insumos y 8 órdenes de ejemplo en distintas etapas.'
   })
   const borrar = () => correr(async () => {
     await local.borrarTodo()
@@ -269,7 +299,8 @@ function Piloto({ datos }: { datos: Datos }) {
         <div className={s.acciones} style={{ flexDirection: 'column', alignItems: 'stretch' }}>
           <p className="err" style={{ margin: 0 }}>
             ¿Seguro? Se borran {datos.ordenes.length} órdenes con todos sus envíos, recibos, calidad e ingresos,
-            y los maestros vuelven a los iniciales. No se puede deshacer.
+            los {datos.rollos.length} rollos y el inventario de insumos, y los maestros vuelven a los iniciales.
+            No se puede deshacer.
           </p>
           <button type="button" className="btn danger" onClick={() => setPaso('borrar2')}>Sí, quiero borrar todo</button>
           <button type="button" className="btn" onClick={() => setPaso('')}>Cancelar</button>

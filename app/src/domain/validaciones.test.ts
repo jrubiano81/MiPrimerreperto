@@ -49,22 +49,40 @@ describe('validarOrdenCorte', () => {
   })
 
   it('las tallas deben existir en la referencia', () => {
-    const es = validarOrdenCorte(nueva({ curva: { INDIGO: { '10': 10, XL: 5 } } }), maestros())
+    const es = validarOrdenCorte(nueva({ curva: { '10': 10, XL: 5 } }), maestros())
     expect(es).toHaveLength(1)
-    expect(es[0].campo).toBe('curva.INDIGO.XL')
+    expect(es[0].campo).toBe('curva.XL')
     expect(es[0].mensaje).toContain('La talla XL no existe en Skinny')
   })
 
   it('cantidades enteras ≥ 0 y al menos una > 0', () => {
-    expect(textos(validarOrdenCorte(nueva({ curva: { INDIGO: { '10': 2.5 } } }), maestros()))).toContain('número entero')
-    expect(textos(validarOrdenCorte(nueva({ curva: { INDIGO: { '10': -1 } } }), maestros()))).toContain('número entero')
-    expect(textos(validarOrdenCorte(nueva({ curva: { INDIGO: { '10': 0 } } }), maestros()))).toContain('no tiene prendas')
+    expect(textos(validarOrdenCorte(nueva({ curva: { '10': 2.5 } }), maestros()))).toContain('número entero')
+    expect(textos(validarOrdenCorte(nueva({ curva: { '10': -1 } }), maestros()))).toContain('número entero')
+    expect(textos(validarOrdenCorte(nueva({ curva: { '10': 0 } }), maestros()))).toContain('no tiene prendas')
     expect(textos(validarOrdenCorte(nueva({ curva: {} }), maestros()))).toContain('no tiene prendas')
   })
 
-  it('rechaza bases que no existen', () => {
-    const curva = { ROJO: { '10': 5 } } as unknown as NuevaOrdenCorte['curva']
-    expect(textos(validarOrdenCorte(nueva({ curva }), maestros()))).toContain('Índigo, Negro o APT')
+  it('la curva es solo por talla: una talla en 0 que no existe no molesta', () => {
+    expect(validarOrdenCorte(nueva({ curva: { '10': 5, XL: 0 } }), maestros())).toEqual([])
+    const curvaVieja = { INDIGO: { '10': 5 } } as unknown as NuevaOrdenCorte['curva']
+    expect(textos(validarOrdenCorte(nueva({ curva: curvaVieja }), maestros()))).toContain('Talla INDIGO: la cantidad debe ser un número entero')
+  })
+
+  it('la tela es opcional, pero si viene debe existir y estar activa', () => {
+    expect(validarOrdenCorte(nueva({ telaId: undefined, telaUsada: undefined }), maestros())).toEqual([])
+    expect(textos(validarOrdenCorte(nueva({ telaId: 'tela-no-existe' }), maestros()))).toContain('La tela elegida no existe')
+    const m = maestros()
+    m.telas.find((t) => t.id === 'tela-velvet-azul')!.activo = false
+    expect(textos(validarOrdenCorte(nueva(), m))).toContain('Velvet Azul está inactiva')
+  })
+
+  it('consumo por rollos: metros > 0, rollo elegido y tela de la orden', () => {
+    expect(validarOrdenCorte(nueva({ consumoTela: [{ rolloId: 'r1', metros: 70.5 }, { rolloId: 'r2', metros: 69.5 }] }), maestros())).toEqual([])
+    const es = validarOrdenCorte(nueva({ consumoTela: [{ rolloId: '', metros: 0 }] }), maestros())
+    expect(es.map((e) => e.campo)).toEqual(['consumoTela[0].rolloId', 'consumoTela[0].metros'])
+    expect(textos(validarOrdenCorte(nueva({ telaId: undefined, consumoTela: [{ rolloId: 'r1', metros: 3 }] }), maestros()))).toContain(
+      'elige también la tela',
+    )
   })
 
   it('ruta no vacía y sin repetidos; terceros planeados del tipo correcto', () => {
@@ -75,7 +93,7 @@ describe('validarOrdenCorte', () => {
 
   it('fecha, unidad y tela usada válidas', () => {
     expect(textos(validarOrdenCorte(nueva({ fecha: '02/11/2026' }), maestros()))).toContain('fecha')
-    expect(textos(validarOrdenCorte(nueva({ telaUsada: { INDIGO: -3 } }), maestros()))).toContain('Tela usada')
+    expect(textos(validarOrdenCorte(nueva({ telaUsada: -3 }), maestros()))).toContain('Tela usada')
     expect(textos(validarOrdenCorte(nueva({ telaId: 'x' }), maestros()))).toContain('tela')
   })
 })
@@ -95,41 +113,41 @@ describe('validarRemision — el caso real completo pasa paso a paso', () => {
 describe('validarRemision — envíos', () => {
   it('no se envía a confección más de lo cortado (mensaje claro)', () => {
     const es = validarRemision(
-      remision({ tipo: 'ENVIO', proceso: 'CONFECCION', terceroId: ID.WA, lineas: lineas(['10', 'INDIGO', 50], ['10', 'NEGRO', 20]) }),
+      remision({ tipo: 'ENVIO', proceso: 'CONFECCION', terceroId: ID.WA, lineas: lineas(['10', 50], ['10', 20], ['12', 60]) }),
       ORDEN_WA001, [], maestros(),
     )
     expect(es).toHaveLength(1)
-    expect(es[0].mensaje).toContain('Talla 10 Índigo: quieres enviar 50 pero solo hay 40 disponibles')
+    expect(es[0].mensaje).toBe('Talla 10: quieres enviar 70 pero solo hay 60 disponibles (cortadas sin enviar).')
   })
 
   it('lo ya enviado descuenta lo disponible', () => {
     const es = validarRemision(
-      remision({ tipo: 'ENVIO', proceso: 'CONFECCION', terceroId: ID.WA, lineas: lineas(['08', 'INDIGO', 1]) }),
+      remision({ tipo: 'ENVIO', proceso: 'CONFECCION', terceroId: ID.WA, lineas: lineas(['08', 1]) }),
       ORDEN_WA001, remisionesWA001(1), maestros(),
     )
-    expect(textos(es)).toContain('Talla 08 Índigo: quieres enviar 1 pero no hay prendas disponibles')
+    expect(textos(es)).toContain('Talla 08: quieres enviar 1 pero no hay prendas disponibles')
   })
 
-  it('base que no se cortó: nada disponible', () => {
+  it('talla que no se cortó: nada disponible', () => {
     const es = validarRemision(
-      remision({ tipo: 'ENVIO', proceso: 'CONFECCION', terceroId: ID.WA, lineas: lineas(['08', 'NEGRO', 5]) }),
+      remision({ tipo: 'ENVIO', proceso: 'CONFECCION', terceroId: ID.WA, lineas: lineas(['14', 5]) }),
       ORDEN_WA001, [], maestros(),
     )
-    expect(textos(es)).toContain('Talla 08 Negro')
+    expect(textos(es)).toBe('Talla 14: quieres enviar 5 pero no hay prendas disponibles (cortadas sin enviar).')
   })
 
-  it('a tintorería se mide por talla y base sumando todos los tonos', () => {
+  it('a tintorería se mide por talla sumando todos los tonos', () => {
     const es = validarRemision(
-      remision({ tipo: 'ENVIO', proceso: 'TINTORERIA', terceroId: ID.CALIFORNIA, lineas: lineas(['10', 'INDIGO', 20, 'IN'], ['10', 'INDIGO', 19, 'MO']) }),
+      remision({ tipo: 'ENVIO', proceso: 'TINTORERIA', terceroId: ID.CALIFORNIA, lineas: lineas(['10', 30, 'IN'], ['10', 29, 'MO']) }),
       ORDEN_WA001, remisionesWA001(2), maestros(),
     )
     expect(es).toHaveLength(1)
-    expect(es[0].mensaje).toBe('Talla 10 Índigo: quieres enviar 39 pero solo hay 38 disponibles (que volvieron de confección sin enviar).')
+    expect(es[0].mensaje).toBe('Talla 10: quieres enviar 59 pero solo hay 58 disponibles (que volvieron de confección sin enviar).')
   })
 
   it('lo que tiene el satélite todavía no está disponible para tintorería', () => {
     const es = validarRemision(
-      remision({ tipo: 'ENVIO', proceso: 'TINTORERIA', terceroId: ID.CALIFORNIA, lineas: lineas(['10', 'INDIGO', 1, 'IN']) }),
+      remision({ tipo: 'ENVIO', proceso: 'TINTORERIA', terceroId: ID.CALIFORNIA, lineas: lineas(['10', 1, 'IN']) }),
       ORDEN_WA001, remisionesWA001(1), maestros(),
     )
     expect(textos(es)).toContain('no hay prendas disponibles')
@@ -137,44 +155,56 @@ describe('validarRemision — envíos', () => {
 
   it('a tintorería cada línea debe traer tono', () => {
     const es = validarRemision(
-      remision({ tipo: 'ENVIO', proceso: 'TINTORERIA', terceroId: ID.CALIFORNIA, lineas: lineas(['10', 'INDIGO', 10]) }),
+      remision({ tipo: 'ENVIO', proceso: 'TINTORERIA', terceroId: ID.CALIFORNIA, lineas: lineas(['10', 10]) }),
       ORDEN_WA001, remisionesWA001(2), maestros(),
     )
     expect(es.some((e) => e.campo === 'lineas[0].tono' && e.mensaje.includes('falta el tono'))).toBe(true)
   })
 
-  it('tono incompatible con la base (Industrial desde Negro / Gris desde Índigo)', () => {
+  it('cualquier tono activo sale de cualquier tela (Negro y Gris desde Velvet Azul)', () => {
     const es = validarRemision(
-      remision({ tipo: 'ENVIO', proceso: 'TINTORERIA', terceroId: ID.CALIFORNIA, lineas: lineas(['10', 'NEGRO', 5, 'IN'], ['10', 'INDIGO', 5, 'GR']) }),
+      remision({ tipo: 'ENVIO', proceso: 'TINTORERIA', terceroId: ID.CALIFORNIA, lineas: lineas(['10', 5, 'NG'], ['10', 5, 'GR'], ['12', 3, 'IN']) }),
       ORDEN_WA001, remisionesWA001(2), maestros(),
     )
-    const t = textos(es)
-    expect(t).toContain('Talla 10 Negro: el tono Industrial (IN) no sale de base Negro (sale de Índigo)')
-    expect(t).toContain('Talla 10 Índigo: el tono Gris (GR) no sale de base Índigo (sale de Negro)')
+    expect(es).toEqual([])
+  })
+
+  it('un tono inactivo no se puede mandar a tintorería, pero lo que ya está allá sí se recibe', () => {
+    const m = maestros()
+    m.tonos.find((t) => t.cod === 'GF')!.activo = false
+    const envio = remision({ tipo: 'ENVIO', proceso: 'TINTORERIA', terceroId: ID.CALIFORNIA, lineas: lineas(['10', 5, 'GF']) })
+    const es = validarRemision(envio, ORDEN_WA001, remisionesWA001(2), m)
+    expect(es).toHaveLength(1)
+    expect(es[0].campo).toBe('lineas[0].tono')
+    expect(es[0].mensaje).toBe('Talla 10: el tono Gris Frosteado (GF) está inactivo: elige otro tono.')
+    // se envió cuando estaba activo y luego se desactivó: el recibo pasa
+    const enviado = crearRemision({ ...envio, ordenCorteId: ORDEN_WA001.id })
+    const recibo = remision({ tipo: 'RECIBO', proceso: 'TINTORERIA', terceroId: ID.CALIFORNIA, lineas: lineas(['10', 5, 'GF']) })
+    expect(validarRemision(recibo, ORDEN_WA001, [...remisionesWA001(2), enviado], m)).toEqual([])
   })
 
   it('tono que no existe', () => {
     const es = validarRemision(
-      remision({ tipo: 'ENVIO', proceso: 'TINTORERIA', terceroId: ID.CALIFORNIA, lineas: lineas(['10', 'INDIGO', 5, 'HI']) }),
+      remision({ tipo: 'ENVIO', proceso: 'TINTORERIA', terceroId: ID.CALIFORNIA, lineas: lineas(['10', 5, 'HI']) }),
       ORDEN_WA001, remisionesWA001(2), maestros(),
     )
-    expect(textos(es)).toContain('"HI" no existe')
+    expect(textos(es)).toContain('Talla 10: el tono "HI" no existe en los maestros.')
   })
 
   it('después de tintorería se mide por tono', () => {
     const base = remisionesWA001(4)
     const ok = validarRemision(
-      remision({ tipo: 'ENVIO', proceso: 'ACABADO', terceroId: ID.ACABADOS, lineas: lineas(['12', 'NEGRO', 9, 'GR']) }),
+      remision({ tipo: 'ENVIO', proceso: 'ACABADO', terceroId: ID.ACABADOS, lineas: lineas(['12', 9, 'MC']) }),
       ORDEN_WA001, base, maestros(),
     )
     expect(ok).toEqual([])
     const mal = validarRemision(
-      remision({ tipo: 'ENVIO', proceso: 'ACABADO', terceroId: ID.ACABADOS, lineas: lineas(['12', 'NEGRO', 10, 'GR']) }),
+      remision({ tipo: 'ENVIO', proceso: 'ACABADO', terceroId: ID.ACABADOS, lineas: lineas(['12', 10, 'MC']) }),
       ORDEN_WA001, base, maestros(),
     )
-    expect(textos(mal)).toContain('Talla 12 Negro Gris (GR): quieres enviar 10 pero solo hay 9 disponibles')
+    expect(textos(mal)).toBe('Talla 12 Medio Claro (MC): quieres enviar 10 pero solo hay 9 disponibles (que volvieron de tintorería sin enviar).')
     const otroTono = validarRemision(
-      remision({ tipo: 'ENVIO', proceso: 'ACABADO', terceroId: ID.ACABADOS, lineas: lineas(['12', 'NEGRO', 1, 'GF']) }),
+      remision({ tipo: 'ENVIO', proceso: 'ACABADO', terceroId: ID.ACABADOS, lineas: lineas(['12', 1, 'GF']) }),
       ORDEN_WA001, base, maestros(),
     )
     expect(textos(otroTono)).toContain('no hay prendas disponibles')
@@ -182,7 +212,7 @@ describe('validarRemision — envíos', () => {
 
   it('la confección solo con el satélite de la orden', () => {
     const es = validarRemision(
-      remision({ tipo: 'ENVIO', proceso: 'CONFECCION', terceroId: ID.WIG, lineas: lineas(['10', 'INDIGO', 10]) }),
+      remision({ tipo: 'ENVIO', proceso: 'CONFECCION', terceroId: ID.WIG, lineas: lineas(['10', 10]) }),
       ORDEN_WA001, [], maestros(),
     )
     expect(es).toHaveLength(1)
@@ -193,7 +223,7 @@ describe('validarRemision — envíos', () => {
 
   it('el tercero debe ser del tipo del proceso', () => {
     const es = validarRemision(
-      remision({ tipo: 'ENVIO', proceso: 'TINTORERIA', terceroId: ID.WA, lineas: lineas(['10', 'INDIGO', 10, 'IN']) }),
+      remision({ tipo: 'ENVIO', proceso: 'TINTORERIA', terceroId: ID.WA, lineas: lineas(['10', 10, 'IN']) }),
       ORDEN_WA001, remisionesWA001(2), maestros(),
     )
     expect(textos(es)).toContain('Wilkin Abuanza no hace tintorería')
@@ -201,7 +231,7 @@ describe('validarRemision — envíos', () => {
 
   it('el proceso debe estar en la ruta de la orden', () => {
     const es = validarRemision(
-      remision({ tipo: 'ENVIO', proceso: 'GARRA', terceroId: ID.WA, lineas: lineas(['10', 'INDIGO', 10, 'IN']) }),
+      remision({ tipo: 'ENVIO', proceso: 'GARRA', terceroId: ID.WA, lineas: lineas(['10', 10, 'IN']) }),
       ORDEN_WA001, remisionesWA001(4), maestros(),
     )
     expect(es).toHaveLength(1)
@@ -211,7 +241,7 @@ describe('validarRemision — envíos', () => {
 
   it('GARRA: cualquier satélite activo', () => {
     const o = { ...ORDEN_WA001, ruta: ['CONFECCION', 'TINTORERIA', 'GARRA', 'ACABADO'] } as OrdenCorte
-    const r = remision({ tipo: 'ENVIO', proceso: 'GARRA', terceroId: ID.WIG, lineas: lineas(['10', 'INDIGO', 10, 'IN']) })
+    const r = remision({ tipo: 'ENVIO', proceso: 'GARRA', terceroId: ID.WIG, lineas: lineas(['10', 10, 'IN']) })
     expect(validarRemision(r, o, remisionesWA001(4), maestros())).toEqual([])
     const m = maestros()
     m.terceros.find((t) => t.id === ID.WIG)!.activo = false
@@ -220,7 +250,7 @@ describe('validarRemision — envíos', () => {
 
   it('orden anulada: no se registran movimientos', () => {
     const es = validarRemision(
-      remision({ tipo: 'ENVIO', proceso: 'CONFECCION', terceroId: ID.WA, lineas: lineas(['10', 'INDIGO', 10]) }),
+      remision({ tipo: 'ENVIO', proceso: 'CONFECCION', terceroId: ID.WA, lineas: lineas(['10', 10]) }),
       anulada, [], maestros(),
     )
     expect(es.map((e) => e.campo)).toEqual(['ordenCorteId'])
@@ -231,60 +261,72 @@ describe('validarRemision — envíos', () => {
     const m = maestros()
     const env = (ls: NuevaRemision['lineas']) =>
       textos(validarRemision(remision({ tipo: 'ENVIO', proceso: 'CONFECCION', terceroId: ID.WA, lineas: ls }), ORDEN_WA001, [], m))
-    expect(env(lineas(['10', 'INDIGO', 2.5]))).toContain('número entero')
-    expect(env(lineas(['10', 'INDIGO', -2]))).toContain('número entero')
-    expect(env(lineas(['10', 'INDIGO', 0]))).toContain('al menos una cantidad mayor que 0')
+    expect(env(lineas(['10', 2.5]))).toContain('número entero')
+    expect(env(lineas(['10', -2]))).toContain('número entero')
+    expect(env(lineas(['10', 0]))).toContain('al menos una cantidad mayor que 0')
     expect(env([])).toContain('al menos una cantidad mayor que 0')
-    expect(env(lineas(['22', 'INDIGO', 1]))).toContain('La talla 22 no existe en Skinny')
-    expect(env(lineas(['10', 'INDIGO', 5, undefined, 1]))).toContain('el defecto solo se anota al recibir')
+    expect(env(lineas(['22', 1]))).toContain('La talla 22 no existe en Skinny')
+    expect(env(lineas(['10', 5, undefined, 1]))).toContain('el defecto solo se anota al recibir')
   })
 
   it('fecha de regreso no puede ser antes del envío; insumos enteros', () => {
     const es = validarRemision(
       remision({
         tipo: 'ENVIO', proceso: 'CONFECCION', terceroId: ID.WA, fecha: '2026-11-03', fechaEstimadaRegreso: '2026-11-01',
-        lineas: lineas(['10', 'INDIGO', 10]), insumos: [{ insumo: 'Garra', cantidad: 1.5 }],
+        lineas: lineas(['10', 10]), insumos: [{ insumo: 'Garra', cantidad: 1.5 }],
       }),
       ORDEN_WA001, [], maestros(),
     )
     expect(es.map((e) => e.campo).sort()).toEqual(['fechaEstimadaRegreso', 'insumos[0].cantidad'])
+  })
+
+  it('insumos del inventario: el insumo debe existir; los que no van por unidades aceptan decimales', () => {
+    const m = maestros()
+    m.insumos.push({ id: 'HILO-AZ', nombre: 'Hilo azul', tipo: 'HILO', unidad: 'cono', activo: true })
+    const env = (insumos: NuevaRemision['insumos']) =>
+      validarRemision(remision({ tipo: 'ENVIO', proceso: 'CONFECCION', terceroId: ID.WA, lineas: lineas(['10', 10]), insumos }), ORDEN_WA001, [], m)
+    expect(env([{ insumoId: 'CRE-AZ-12', insumo: 'Cremallera azul 12 cm', cantidad: 10 }, { insumoId: 'HILO-AZ', insumo: '', cantidad: 0.5 }])).toEqual([])
+    expect(env([{ insumoId: 'NO-EXISTE', insumo: 'Algo', cantidad: 1 }]).map((e) => e.campo)).toEqual(['insumos[0].insumoId'])
+    expect(textos(env([{ insumoId: 'CRE-AZ-12', insumo: '', cantidad: 2.5 }]))).toBe(
+      'Cremallera azul 12 cm: la cantidad debe ser un número entero de 0 o más.',
+    )
   })
 })
 
 describe('validarRemision — recibos', () => {
   it('no se recibe más de lo que el tercero tiene en su poder (por tono)', () => {
     const es = validarRemision(
-      remision({ tipo: 'RECIBO', proceso: 'TINTORERIA', terceroId: ID.CALIFORNIA, lineas: lineas(['10', 'INDIGO', 21, 'IN']) }),
+      remision({ tipo: 'RECIBO', proceso: 'TINTORERIA', terceroId: ID.CALIFORNIA, lineas: lineas(['10', 21, 'IN']) }),
       ORDEN_WA001, remisionesWA001(3), maestros(),
     )
     expect(es).toHaveLength(1)
-    expect(es[0].mensaje).toBe('Talla 10 Índigo Industrial (IN): quieres recibir 21 pero Tintorería California solo tiene 20 en su poder.')
+    expect(es[0].mensaje).toBe('Talla 10 Industrial (IN): quieres recibir 21 pero Tintorería California solo tiene 20 en su poder.')
   })
 
   it('el defecto cuenta como recibido físico', () => {
     const es = validarRemision(
-      remision({ tipo: 'RECIBO', proceso: 'TINTORERIA', terceroId: ID.CALIFORNIA, lineas: lineas(['10', 'INDIGO', 20, 'IN', 1]) }),
+      remision({ tipo: 'RECIBO', proceso: 'TINTORERIA', terceroId: ID.CALIFORNIA, lineas: lineas(['10', 20, 'IN', 1]) }),
       ORDEN_WA001, remisionesWA001(3), maestros(),
     )
     expect(textos(es)).toContain('quieres recibir 21')
   })
 
-  it('recibo de confección se mide por talla y base', () => {
+  it('recibo de confección se mide por talla', () => {
     const ok = validarRemision(
-      remision({ tipo: 'RECIBO', proceso: 'CONFECCION', terceroId: ID.WA, lineas: lineas(['10', 'INDIGO', 38, undefined, 2]) }),
+      remision({ tipo: 'RECIBO', proceso: 'CONFECCION', terceroId: ID.WA, lineas: lineas(['10', 58, undefined, 2]) }),
       ORDEN_WA001, remisionesWA001(1), maestros(),
     )
     expect(ok).toEqual([])
     const mal = validarRemision(
-      remision({ tipo: 'RECIBO', proceso: 'CONFECCION', terceroId: ID.WA, lineas: lineas(['10', 'NEGRO', 21]) }),
+      remision({ tipo: 'RECIBO', proceso: 'CONFECCION', terceroId: ID.WA, lineas: lineas(['12', 40], ['12', 21]) }),
       ORDEN_WA001, remisionesWA001(1), maestros(),
     )
-    expect(textos(mal)).toContain('Talla 10 Negro: quieres recibir 21 pero Wilkin Abuanza solo tiene 20 en su poder')
+    expect(textos(mal)).toBe('Talla 12: quieres recibir 61 pero Wilkin Abuanza solo tiene 60 en su poder.')
   })
 
   it('después del cierre ya no tiene nada en su poder', () => {
     const es = validarRemision(
-      remision({ tipo: 'RECIBO', proceso: 'CONFECCION', terceroId: ID.WA, lineas: lineas(['10', 'INDIGO', 2]) }),
+      remision({ tipo: 'RECIBO', proceso: 'CONFECCION', terceroId: ID.WA, lineas: lineas(['10', 2]) }),
       ORDEN_WA001, remisionesWA001(2), maestros(),
     )
     expect(textos(es)).toContain('no tiene prendas de esas en su poder')
@@ -294,12 +336,12 @@ describe('validarRemision — recibos', () => {
     const m = maestros()
     m.terceros.push({ id: 'tin-otra', tipo: 'TINTORERIA', nombre: 'Tintorería Otra', tarifas: { TINTORERIA: 4000 }, activo: true })
     const conf = validarRemision(
-      remision({ tipo: 'RECIBO', proceso: 'CONFECCION', terceroId: ID.WIG, lineas: lineas(['10', 'INDIGO', 2]) }),
+      remision({ tipo: 'RECIBO', proceso: 'CONFECCION', terceroId: ID.WIG, lineas: lineas(['10', 2]) }),
       ORDEN_WA001, remisionesWA001(1), m,
     )
     expect(conf.map((e) => e.campo)).toEqual(['terceroId'])
     const tin = validarRemision(
-      remision({ tipo: 'RECIBO', proceso: 'TINTORERIA', terceroId: 'tin-otra', lineas: lineas(['10', 'INDIGO', 2, 'IN']) }),
+      remision({ tipo: 'RECIBO', proceso: 'TINTORERIA', terceroId: 'tin-otra', lineas: lineas(['10', 2, 'IN']) }),
       ORDEN_WA001, remisionesWA001(3), m,
     )
     expect(textos(tin)).toContain('Tintorería Otra no tiene prendas de esas en su poder')
@@ -307,7 +349,7 @@ describe('validarRemision — recibos', () => {
 
   it('un recibo de tintorería exige tono', () => {
     const es = validarRemision(
-      remision({ tipo: 'RECIBO', proceso: 'TINTORERIA', terceroId: ID.CALIFORNIA, lineas: lineas(['10', 'INDIGO', 2]) }),
+      remision({ tipo: 'RECIBO', proceso: 'TINTORERIA', terceroId: ID.CALIFORNIA, lineas: lineas(['10', 2]) }),
       ORDEN_WA001, remisionesWA001(3), maestros(),
     )
     expect(textos(es)).toContain('falta el tono')
@@ -323,7 +365,7 @@ describe('validarRemision — recibos', () => {
     const m = maestros()
     m.terceros.find((t) => t.id === ID.WA)!.activo = false
     const es = validarRemision(
-      remision({ tipo: 'RECIBO', proceso: 'CONFECCION', terceroId: ID.WA, lineas: lineas(['10', 'INDIGO', 2]) }),
+      remision({ tipo: 'RECIBO', proceso: 'CONFECCION', terceroId: ID.WA, lineas: lineas(['10', 2]) }),
       ORDEN_WA001, remisionesWA001(1), m,
     )
     expect(es).toEqual([])
@@ -331,16 +373,16 @@ describe('validarRemision — recibos', () => {
 })
 
 describe('validarRemision — ruta sin tintorería', () => {
-  const o = crearOrden({ curva: { APT: { '10': 10 } }, ruta: ['CONFECCION', 'ACABADO'] })
+  const o = crearOrden({ curva: { '10': 10 }, ruta: ['CONFECCION', 'ACABADO'] })
   const rs = [
-    crearRemision({ ordenCorteId: o.id, tipo: 'ENVIO', proceso: 'CONFECCION', terceroId: ID.WA, fecha: '2026-11-02', lineas: lineas(['10', 'APT', 10]) }),
-    crearRemision({ ordenCorteId: o.id, tipo: 'RECIBO', proceso: 'CONFECCION', terceroId: ID.WA, fecha: '2026-11-10', lineas: lineas(['10', 'APT', 10]) }),
+    crearRemision({ ordenCorteId: o.id, tipo: 'ENVIO', proceso: 'CONFECCION', terceroId: ID.WA, fecha: '2026-11-02', lineas: lineas(['10', 10]) }),
+    crearRemision({ ordenCorteId: o.id, tipo: 'RECIBO', proceso: 'CONFECCION', terceroId: ID.WA, fecha: '2026-11-10', lineas: lineas(['10', 10]) }),
   ]
-  it('no exige tono y se mide por talla y base', () => {
+  it('no exige tono y se mide por talla', () => {
     const env = (ls: NuevaRemision['lineas']) =>
       validarRemision({ ordenCorteId: o.id, tipo: 'ENVIO', proceso: 'ACABADO', terceroId: ID.ACABADOS, fecha: '2026-11-11', registradoPor: 'x', lineas: ls }, o, rs, maestros())
-    expect(env(lineas(['10', 'APT', 10]))).toEqual([])
-    expect(textos(env(lineas(['10', 'APT', 11])))).toContain('quieres enviar 11 pero solo hay 10 disponibles')
+    expect(env(lineas(['10', 10]))).toEqual([])
+    expect(textos(env(lineas(['10', 11])))).toContain('quieres enviar 11 pero solo hay 10 disponibles')
   })
 })
 
@@ -371,10 +413,10 @@ describe('validarInspeccion', () => {
   })
 
   it('revisión parcial y más de lo pendiente', () => {
-    const parcial = nueva({ lineas: [{ talla: '12', tono: 'GR', revisado: 5, primera: 5, segunda: 0 }], motivos: {} })
-    const previas = [{ ...INSPECCIONES_WA001[0], lineas: [{ talla: '12', tono: 'GR', revisado: 5, primera: 5, segunda: 0 }] }]
+    const parcial = nueva({ lineas: [{ talla: '12', tono: 'MC', revisado: 5, primera: 5, segunda: 0 }], motivos: {} })
+    const previas = [{ ...INSPECCIONES_WA001[0], lineas: [{ talla: '12', tono: 'MC', revisado: 5, primera: 5, segunda: 0 }] }]
     expect(textos(validarInspeccion(parcial, ORDEN_WA001, remisionesWA001(6), previas))).toContain(
-      'Talla 12 tono GR: quieres revisar 5 pero solo hay 4 pendientes',
+      'Talla 12 tono MC: quieres revisar 5 pero solo hay 4 pendientes',
     )
   })
 
