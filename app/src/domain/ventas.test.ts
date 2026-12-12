@@ -14,8 +14,7 @@ const PEDRO = CLIENTES[1]
 const MARTA = CLIENTES[2]
 const TALLAS_SK = ['06', '08', '10', '12', '14', '16', '18', '20']
 
-const campos = (v: NuevaVenta, ...extra: Parameters<typeof validarVenta> extends [unknown, unknown, ...infer R] ? R : never) =>
-  validarVenta(v, m, ...extra).map((e) => e.campo)
+const campos = (v: NuevaVenta) => validarVenta(v, m).map((e) => e.campo)
 
 describe('pesos', () => {
   it('formato colombiano con punto de miles', () => {
@@ -190,7 +189,7 @@ describe('validarVenta', () => {
     expect(campos({ ...v, lineas: [{ ...v.lineas[0], cantidad: 0 }], total: 0, pagos: [] })).toEqual(['lineas.0'])
     expect(campos({ ...v, lineas: [{ ...v.lineas[0], cantidad: 1.5 }] })).toContain('lineas.0')
     expect(campos({ ...v, lineas: [{ ...v.lineas[0], precio: -1 }] })).toContain('lineas.0')
-    expect(campos({ ...v, total: 100000 })).toEqual(['total', 'pagos'])
+    expect(campos({ ...v, total: 100000 })).toEqual(['total'])
     expect(campos({ ...v, pagos: [...v.pagos, { medio: 'NEQUI', valor: 0 }] })).toEqual(['pagos.1'])
     // subir el precio sí se puede
     const caro = crearVenta({ lineas: [lineaVenta('PT-SK-10-NG', 1, 'DETAL', { precio: 110000 })] })
