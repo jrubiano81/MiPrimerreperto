@@ -1,12 +1,11 @@
-import { useState } from 'react'
+import { Fragment, useState } from 'react'
 import { Link } from 'react-router-dom'
 import { BODEGAS, type StockProducto } from '../../domain/types'
-import { num } from '../format'
+import { fecha, nombreBodega, num } from '../format'
 import type { Datos } from '../hooks'
 import { skusParam } from './etiquetas'
+import { enCamino, kardexSku, totalesPorSitio } from './stock'
 import s from './inventario.module.css'
-
-const nombreBodega = (id: string) => BODEGAS.find((b) => b.id === id)?.nombre ?? id
 
 export function TabProducto({ datos, stock }: { datos: Datos; stock: StockProducto[] }) {
   const [ref, setRef] = useState('')
@@ -14,9 +13,10 @@ export function TabProducto({ datos, stock }: { datos: Datos; stock: StockProduc
   const [talla, setTalla] = useState('')
   const [bodega, setBodega] = useState('')
   const [calidad, setCalidad] = useState('')
+  const [abierta, setAbierta] = useState('')
   const { referencias, tonos } = datos.maestros
   const refPorCod = new Map(referencias.map((r) => [r.cod, r]))
-  const nombreTono = (c: string) => tonos.find((t) => t.cod === c)?.nombre ?? c
+  const nombreTono = (c: string) => (c ? tonos.find((t) => t.cod === c)?.nombre ?? c : 'Sin tono')
 
   const ordenTalla = (r: string, t: string) => {
     const i = refPorCod.get(r)?.tallas.indexOf(t) ?? -1
@@ -33,6 +33,13 @@ export function TabProducto({ datos, stock }: { datos: Datos; stock: StockProduc
   const porSku = new Map<string, number>()
   for (const x of filas) if (x.cantidad > 0) porSku.set(x.sku, (porSku.get(x.sku) ?? 0) + x.cantidad)
 
+  // Totales por sitio con los filtros de prenda (sin el de sitio) para comparar sitios.
+  const sinSitio = stock.filter((x) => (!ref || x.referenciaCod === ref) && (!tono || x.tono === tono) && (!talla || x.talla === talla)
+    && (!calidad || x.calidad === calidad))
+  const porSitio = totalesPorSitio(sinSitio)
+  const camino = enCamino(datos.traslados)
+  const prendasCamino = camino.reduce((a, t) => a + t.prendas, 0)
+
   const refsCon = [...new Set(stock.map((x) => x.referenciaCod))].sort()
   const tonosCon = [...new Set(stock.map((x) => x.tono))].sort()
   const tallasCon = [...new Set(stock.filter((x) => !ref || x.referenciaCod === ref).map((x) => x.talla))]
@@ -41,6 +48,12 @@ export function TabProducto({ datos, stock }: { datos: Datos; stock: StockProduc
   return (
     <>
       <div className={s.filtros}>
+        <label>Sitio
+          <select value={bodega} onChange={(e) => setBodega(e.target.value)}>
+            <option value="">Todos</option>
+            {BODEGAS.map((b) => <option key={b.id} value={b.id}>{b.nombre}</option>)}
+          </select>
+        </label>
         <label>Referencia
           <select value={ref} onChange={(e) => { setRef(e.target.value); setTalla('') }}>
             <option value="">Todas</option>
@@ -59,12 +72,6 @@ export function TabProducto({ datos, stock }: { datos: Datos; stock: StockProduc
             {tallasCon.map((t) => <option key={t} value={t}>{t}</option>)}
           </select>
         </label>
-        <label>Bodega
-          <select value={bodega} onChange={(e) => setBodega(e.target.value)}>
-            <option value="">Todas</option>
-            {BODEGAS.map((b) => <option key={b.id} value={b.id}>{b.nombre}</option>)}
-          </select>
-        </label>
         <label>Calidad
           <select value={calidad} onChange={(e) => setCalidad(e.target.value)}>
             <option value="">Primera y segunda</option>
@@ -75,7 +82,38 @@ export function TabProducto({ datos, stock }: { datos: Datos; stock: StockProduc
       </div>
 
       <div className={s.resumen}>
-        <div className={s.dato}><small>Prendas</small><b>{num(total)}</b></div>
+        {BODEGAS.map((b) => {
+          const t = porSitio.get(b.id) ?? { primera: 0, segunda: 0 }
+          return (
+            <button
+              key={b.id} type="button" className={`${s.dato} ${bodega === b.id ? s.sel : ''}`}
+              style={{ textAlign: 'left', cursor: 'pointer' }} onClick={() => setBodega(bodega === b.id ? '' : b.id)}
+            >
+              <small style={{ color: 'inherit' }}>{b.nombre}</small>
+              <b>{num(t.primera + t.segunda)}</b>
+              {t.segunda !== 0 && <small style={{ color: 'inherit' }}>{num(t.segunda)} de segunda</small>}
+            </button>
+          )
+        })}
+        <Link to="/traslados" className={s.dato} style={{ textDecoration: 'none', color: 'inherit' }}>
+          <small>En camino</small><b>{num(prendasCamino)}</b>
+          {camino.length > 0 && <small>{num(camino.length)} traslado{camino.length === 1 ? '' : 's'}</small>}
+        </Link>
+      </div>
+
+      {camino.length > 0 && (
+        <div className="panel" style={{ padding: 10 }}>
+          <b>En camino</b>
+          {camino.map((t) => (
+            <div key={t.trasladoId} className={s.peq} style={{ color: 'var(--ink)' }}>
+              <span className="codigo">{t.codigo}</span> · {num(t.prendas)} prendas de {nombreBodega(t.origen)} a {nombreBodega(t.destino)}
+            </div>
+          ))}
+        </div>
+      )}
+
+      <div className={s.resumen}>
+        <div className={s.dato}><small>Prendas (filtro)</small><b>{num(total)}</b></div>
         <div className={s.dato}><small>Primera</small><b>{num(primera)}</b></div>
         <div className={s.dato}><small>Segunda</small><b>{num(total - primera)}</b></div>
         <div className={s.dato}><small>SKUs</small><b>{num(porSku.size)}</b></div>
@@ -91,33 +129,75 @@ export function TabProducto({ datos, stock }: { datos: Datos; stock: StockProduc
       </div>
 
       {filas.length === 0 ? (
-        <p className="panel muted">{stock.length === 0 ? 'Aún no ha entrado producto terminado a bodega.' : 'Nada con esos filtros.'}</p>
+        <p className="panel muted">{stock.length === 0 ? 'Aún no hay producto terminado.' : 'Nada con esos filtros.'}</p>
       ) : (
         <div className="panel scroll" style={{ padding: 8 }}>
+          <p className={s.peq} style={{ margin: '0 0 6px' }}>Toca una fila para ver sus movimientos.</p>
           <table className={s.tabla}>
             <thead>
               <tr>
-                <th>Prenda</th><th>Calidad</th><th className="n">Cant.</th><th>Bodega</th><th>Código de barras</th>
+                <th>Prenda</th><th>Calidad</th><th className="n">Cant.</th><th>Sitio</th><th>Código de barras</th>
               </tr>
             </thead>
             <tbody>
-              {filas.map((x) => (
-                <tr key={`${x.sku}|${x.bodega}`}>
-                  <td>
-                    <b>{refPorCod.get(x.referenciaCod)?.nombre ?? x.referenciaCod} T{x.talla}</b> · {nombreTono(x.tono)}
-                    <div className={`codigo ${s.peq}`}>{x.sku}</div>
-                  </td>
-                  <td>{x.calidad === 'PRIMERA' ? <span className="chip ok">1ra</span> : <span className="chip cu">2da</span>}</td>
-                  <td className={`n ${x.cantidad < 0 ? s.rojo : ''}`}><b>{num(x.cantidad)}</b></td>
-                  <td>{nombreBodega(x.bodega)}</td>
-                  <td style={{ fontFamily: 'monospace' }}>{x.codigoBarras ?? <span className="muted">sin código</span>}</td>
-                </tr>
-              ))}
+              {filas.map((x) => {
+                const k = `${x.sku}|${x.bodega}`
+                const ab = abierta === k
+                return (
+                  <Fragment key={k}>
+                    <tr className={s.filaClic} onClick={() => setAbierta(ab ? '' : k)} aria-expanded={ab}>
+                      <td>
+                        <b>{refPorCod.get(x.referenciaCod)?.nombre ?? x.referenciaCod} T{x.talla}</b> · {nombreTono(x.tono)}
+                        <div className={`codigo ${s.peq}`}>{x.sku}</div>
+                      </td>
+                      <td>{x.calidad === 'PRIMERA' ? <span className="chip ok">1ra</span> : <span className="chip cu">2da</span>}</td>
+                      <td className={`n ${x.cantidad < 0 ? s.rojo : ''}`}><b>{num(x.cantidad)}</b></td>
+                      <td>{nombreBodega(x.bodega)}</td>
+                      <td style={{ fontFamily: 'monospace' }}>{x.codigoBarras ?? <span className="muted">sin código</span>}</td>
+                    </tr>
+                    {ab && (
+                      <tr>
+                        <td colSpan={5} style={{ background: 'var(--zero)', position: 'static' }}>
+                          <KardexSku datos={datos} sku={x.sku} bodega={x.bodega} />
+                        </td>
+                      </tr>
+                    )}
+                  </Fragment>
+                )
+              })}
             </tbody>
             <tfoot><tr><th colSpan={2}>Total</th><th className="n">{num(total)}</th><th colSpan={2}></th></tr></tfoot>
           </table>
         </div>
       )}
     </>
+  )
+}
+
+function KardexSku({ datos, sku, bodega }: { datos: Datos; sku: string; bodega: string }) {
+  const filas = kardexSku(sku, datos, bodega)
+  let saldo = 0
+  if (filas.length === 0) return <p className="muted" style={{ margin: 0 }}>Sin movimientos de {sku} en {nombreBodega(bodega)}.</p>
+  return (
+    <div>
+      <b>Movimientos de {sku} en {nombreBodega(bodega)}</b>
+      <table className={s.tabla} style={{ marginTop: 4 }}>
+        <thead><tr><th>Fecha</th><th>Movimiento</th><th>Documento</th><th className="n">Cant.</th><th className="n">Saldo</th></tr></thead>
+        <tbody>
+          {filas.map((f, i) => {
+            saldo += f.cantidad
+            return (
+              <tr key={i}>
+                <td>{fecha(f.fecha)}</td>
+                <td className="envuelve">{f.concepto}</td>
+                <td>{f.documento}</td>
+                <td className={`n ${f.cantidad < 0 ? s.rojo : ''}`}>{f.cantidad > 0 ? '+' : ''}{num(f.cantidad)}</td>
+                <td className="n"><b>{num(saldo)}</b></td>
+              </tr>
+            )
+          })}
+        </tbody>
+      </table>
+    </div>
   )
 }

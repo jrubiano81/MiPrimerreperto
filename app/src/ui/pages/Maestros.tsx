@@ -1,18 +1,18 @@
 import { useMemo, useState } from 'react'
 import { Link } from 'react-router-dom'
 import type { Repo } from '../../data/repo'
-import type { TipoTercero } from '../../domain/types'
+import { BODEGAS, type TipoTercero } from '../../domain/types'
 import { useDatos, type Datos } from '../hooks'
 import { metros, money, NOMBRE_PROCESO, NOMBRE_TIPO_INSUMO, num } from '../format'
-import { FormInsumo, FormTela, FormTercero, FormTono } from '../cortes/FormulariosMaestros'
+import { FormCaja, FormInsumo, FormTela, FormTercero, FormTono } from '../cortes/FormulariosMaestros'
 import { infoTelas, stockPorId } from '../cortes/materiales'
 import { decimal, PROCESOS_DE_TIPO, siguienteCodigo, textoError, ultimoCodigo } from '../cortes/util'
 import s from '../cortes/cortes.module.css'
 
-type Pestana = 'SATELITE' | 'TINTORERIA' | 'ACABADOS' | 'TONOS' | 'TELAS' | 'INSUMOS'
+type Pestana = 'SATELITE' | 'TINTORERIA' | 'ACABADOS' | 'TONOS' | 'TELAS' | 'INSUMOS' | 'CAJAS'
 const PESTANAS: [Pestana, string][] = [
   ['SATELITE', 'Satélites'], ['TINTORERIA', 'Tintorerías'], ['ACABADOS', 'Acabados'],
-  ['TONOS', 'Tonos'], ['TELAS', 'Telas'], ['INSUMOS', 'Insumos'],
+  ['TONOS', 'Tonos'], ['TELAS', 'Telas'], ['INSUMOS', 'Insumos'], ['CAJAS', 'Cajas'],
 ]
 
 /** Edición abierta: '' = nuevo, id/cod = editar, null = ninguna. */
@@ -55,6 +55,7 @@ export default function Maestros() {
       {pestana === 'TONOS' && <ListaTonos datos={datos} edicion={edicion} setEdicion={setEdicion} cerrar={cerrar} />}
       {pestana === 'TELAS' && <ListaTelas datos={datos} edicion={edicion} setEdicion={setEdicion} cerrar={cerrar} />}
       {pestana === 'INSUMOS' && <ListaInsumos datos={datos} edicion={edicion} setEdicion={setEdicion} cerrar={cerrar} />}
+      {pestana === 'CAJAS' && <ListaCajas datos={datos} edicion={edicion} setEdicion={setEdicion} cerrar={cerrar} />}
 
       <Piloto datos={datos} />
     </section>
@@ -234,6 +235,47 @@ function ListaInsumos({ datos, edicion, setEdicion, cerrar }: PropsLista) {
   )
 }
 
+// ---------------------------------------------------------------- Cajas del punto de venta
+
+function ListaCajas({ datos, edicion, setEdicion, cerrar }: PropsLista) {
+  const cajas = datos.maestros.cajas ?? []
+  const nombreSitio = (id: string) => BODEGAS.find((b) => b.id === id)?.nombre ?? id
+  return (
+    <>
+      <p className="muted" style={{ marginTop: 0 }}>
+        Cada celular que vende es una caja. El prefijo va en el número de las ventas (M1-0001).
+      </p>
+      {edicion === '' ? <FormCaja datos={datos} onListo={cerrar} /> : (
+        <BotonNuevo texto="Nueva caja" onClick={() => setEdicion('')} />
+      )}
+      <div className="panel">
+        {cajas.length === 0 && <p className="muted">No hay cajas. Registra una por cada celular que vende.</p>}
+        {cajas.map((c) => {
+          if (edicion === c.prefijo) return <FormCaja key={c.prefijo} datos={datos} caja={c} onListo={cerrar} />
+          const ventas = datos.ventas.filter((v) => v.cajaPrefijo === c.prefijo)
+          const ultima = ventas.reduce((mx, v) => Math.max(mx, v.consecutivo || 0), 0)
+          return (
+            <div key={c.prefijo} className={s.item}>
+              <div style={{ minWidth: 0, flex: 1 }}>
+                <div>
+                  <span className={`codigo ${s.codigoGrande}`} style={{ marginRight: 10 }}>{c.prefijo}</span>
+                  <b>{c.nombre}</b>{' '}
+                  {!c.activo && <span className="chip bad">Inactiva</span>}
+                </div>
+                <div className="muted" style={{ fontSize: 14 }}>
+                  {nombreSitio(c.bodega)}
+                  {ventas.length ? ` · ${num(ventas.length)} ventas · última ${c.prefijo}-${String(ultima).padStart(4, '0')}` : ' · sin ventas'}
+                </div>
+              </div>
+              <button type="button" className="btn" onClick={() => setEdicion(c.prefijo)}>Editar</button>
+            </div>
+          )
+        })}
+      </div>
+    </>
+  )
+}
+
 // ---------------------------------------------------------------- Datos del piloto (solo repo local)
 
 function Piloto({ datos }: { datos: Datos }) {
@@ -259,7 +301,7 @@ function Piloto({ datos }: { datos: Datos }) {
     const avisos = await local.cargarEjemplo()
     return avisos.length
       ? `Se cargaron los datos de ejemplo, pero algunos lotes no se completaron:\n${avisos.join('\n')}`
-      : 'Listo: se cargaron los maestros, rollos de tela, compras de insumos y 8 órdenes de ejemplo en distintas etapas.'
+      : 'Listo: se cargaron los maestros, rollos de tela, compras de insumos, 8 órdenes de ejemplo en distintas etapas y el punto de venta (clientes, inventario de los puestos, traslados, ventas y caja).'
   })
   const borrar = () => correr(async () => {
     await local.borrarTodo()

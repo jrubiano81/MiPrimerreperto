@@ -4,6 +4,7 @@ import { stockMateriales } from '../../domain/materiales'
 import type { StockMaterial } from '../../domain/types'
 import { fecha, hoy, metros, num, NOMBRE_PROCESO } from '../format'
 import { useDatos } from '../hooks'
+import BloqueVentasHoy from '../reportes/BloqueVentasHoy'
 import { AvisoCalculo, Barra, Estado, Kpi } from '../reportes/comunes'
 import { cargaPorTercero, prendasEnArreglo, prendasEnPoder } from '../reportes/produccion'
 import { ordenesSinInsumos, type OrdenSinInsumos } from '../reportes/materialesUi'
@@ -89,6 +90,7 @@ export default function Tablero() {
     return (
       <section className="page">
         <h1>Tablero</h1>
+        <BloqueVentasHoy datos={datos} hoyStr={hoyStr} />
         <div className={`panel ${s.vacio}`}>
           <p><b>Todavía no hay órdenes de corte.</b></p>
           <p className="muted">Todo empieza en la orden de corte: elige el satélite y el sistema le da su código (WA001…).</p>
@@ -107,6 +109,8 @@ export default function Tablero() {
     <section className="page">
       <h1>Tablero</h1>
       <p className="muted" style={{ marginTop: 0 }}>Hoy, {fecha(hoyStr)}</p>
+      <BloqueVentasHoy datos={datos} hoyStr={hoyStr} />
+      <h2 style={{ fontSize: 18, margin: '4px 0 10px' }}>Producción</h2>
       <AvisoCalculo error={r.bal.error} />
 
       <div className={s.kpis}>

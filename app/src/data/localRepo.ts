@@ -1,5 +1,10 @@
 import { balanceLote } from '../domain/balance'
-import { nuevosCodigosBarras, skusDeIngreso } from '../domain/inventario'
+import { validarCaja, validarCierre, validarMovimientoCaja } from '../domain/caja'
+import { normalizarTelefono, saldosCartera, validarAbono, validarCliente } from '../domain/cartera'
+import {
+  movimientosDeConteo, nuevosCodigosBarras, skusDeIngreso, stockProducto, validarRecepcion, validarTraslado,
+} from '../domain/inventario'
+import { validarVenta } from '../domain/ventas'
 import {
   formatearCodigoSatelite, siguienteConsecutivoSatelite, siguienteNumeroOrden, validarPrefijo,
 } from '../domain/consecutivo'
@@ -9,7 +14,10 @@ import {
   puedeReasignarSatelite, validarIngreso, validarInspeccion, validarOrdenCorte, validarRemision,
 } from '../domain/validaciones'
 import {
-  DIAS_ARREGLO, PROCESOS,
+  BODEGAS, DIAS_ARREGLO, PROCESOS,
+  type AbonoCartera, type Caja, type CierreCaja, type Cliente, type ConteoFisico, type EstadoSync, type LineaSku,
+  type MovimientoCaja, type MovimientoProducto, type NuevaVenta, type NuevoAbono, type NuevoCierreCaja, type NuevoConteo,
+  type NuevoMovimientoCaja, type NuevoTraslado, type SaldoCliente, type StockProducto, type Traslado, type Venta,
   type CodigoBarras, type ConsumoRollo, type ErrorValidacion, type IngresoBodega, type InspeccionCalidad, type Insumo,
   type Maestros, type MotivoRechazo, type MovimientoMaterial, type NuevaInspeccion, type NuevaOrdenCorte, type NuevaRemision,
   type NuevoIngreso, type NuevoMovimientoMaterial, type NuevoRollo, type OrdenCorte, type Referencia, type Remision,
@@ -36,6 +44,16 @@ interface Estado {
   codigos: CodigoBarras[]
   /** false hasta que se cargan los 1056 códigos del catálogo de Kondory (la primera vez que se piden). */
   catalogoCargado: boolean
+  // v4 punto de venta (los datos guardados antes de la v4 no los traen: `leer` los completa vacíos).
+  clientes: Cliente[]
+  ventas: Venta[]
+  abonos: AbonoCartera[]
+  movimientosCaja: MovimientoCaja[]
+  cierres: CierreCaja[]
+  traslados: Traslado[]
+  conteos: ConteoFisico[]
+  /** Kardex de producto terminado: inventario inicial, ajustes de conteo y traslados. */
+  movProducto: MovimientoProducto[]
 }
 
 const TIPOS_INSUMO: TipoInsumo[] = [
@@ -65,8 +83,27 @@ function estadoInicial(): Estado {
   return {
     version: 2, maestros: maestrosIniciales(), ordenes: [], remisiones: [], inspecciones: [], ingresos: [],
     rollos: [], movimientos: [], ultimoMovimiento: 0, codigos: [], catalogoCargado: false,
+    clientes: [], ventas: [], abonos: [], movimientosCaja: [], cierres: [], traslados: [], conteos: [], movProducto: [],
   }
 }
+
+/** Completa las listas que no traen los datos guardados con una versión anterior (misma clave, sin migración). */
+function completar(e: Estado): Estado {
+  e.clientes ??= []
+  e.ventas ??= []
+  e.abonos ??= []
+  e.movimientosCaja ??= []
+  e.cierres ??= []
+  e.traslados ??= []
+  e.conteos ??= []
+  e.movProducto ??= []
+  e.maestros.cajas ??= []
+  return e
+}
+
+/** Los avisos (campo 'aviso…') no bloquean: solo se lanzan los errores de verdad. */
+const soloErrores = (errores: ErrorValidacion[]) => errores.filter((x) => !x.campo.startsWith('aviso'))
+
 
 const NOMBRE_MOTIVO: Record<MotivoRechazo, string> = {
   COSTURA: 'costura', MANCHA: 'mancha', TONO: 'tono', TALLA: 'talla', GARRA: 'garra', BOTON: 'botón',
@@ -123,7 +160,7 @@ export class LocalRepo implements Repo {
     if (raw) {
       try {
         const e = JSON.parse(raw) as Estado
-        if (e && e.version === 2 && e.maestros) return e
+        if (e && e.version === 2 && e.maestros) return completar(e)
       } catch {
         /* dato dañado: se vuelve a sembrar abajo */
       }
@@ -248,6 +285,9 @@ export class LocalRepo implements Repo {
     if (new Set(tallas).size !== tallas.length) errores.push({ campo: 'tallas', mensaje: 'Hay tallas repetidas.' })
     for (const [k, v] of [['precioMayor', r.precioMayor], ['precioDetal', r.precioDetal]] as const) {
       if (!Number.isInteger(v) || v < 0) errores.push({ campo: k, mensaje: 'Los precios van en pesos enteros, 0 o más.' })
+    }
+    if (r.precioSegunda !== undefined && (!Number.isInteger(r.precioSegunda) || r.precioSegunda <= 0)) {
+      errores.push({ campo: 'precioSegunda', mensaje: 'El precio de segunda va en pesos enteros, mayor que 0 (o déjalo vacío).' })
     }
     for (const [k, v, t] of [['consumoTelaM', r.consumoTelaM, 'El consumo de tela'], ['anchoConsumoM', r.anchoConsumoM, 'El ancho del consumo']] as const) {
       if (v !== undefined && !(Number.isFinite(v) && v > 0)) errores.push({ campo: k, mensaje: `${t} debe ser mayor que 0 (en metros).` })
@@ -742,6 +782,303 @@ export class LocalRepo implements Repo {
     const res = this.asignarCodigosEn(e, skus)
     if (e.codigos.length !== antes) this.escribir(e)
     return structuredClone(res)
+  }
+
+  // ---------- punto de venta (v4) ----------
+
+  /** Saldo de cartera actual (sin documentos nuevos) de un cliente, si tiene crédito o deuda. */
+  private saldoDe(e: Estado, cliente?: Cliente): SaldoCliente | undefined {
+    if (!cliente) return undefined
+    return saldosCartera([cliente], e.ventas, e.abonos, hoy()).find((x) => x.clienteId === cliente.id)
+  }
+
+  /** Stock de producto terminado por SKU y sitio con ingresos, ventas y kardex de producto. */
+  private stockDe(e: Estado): StockProducto[] {
+    this.asegurarCatalogo(e)
+    return stockProducto(e.ingresos, e.ordenes, e.maestros, e.codigos, e.ventas, e.movProducto)
+  }
+
+  private agregarMovProducto(e: Estado, m: Omit<MovimientoProducto, 'id' | 'creadoEn'>): void {
+    e.movProducto.push({ ...structuredClone(m), id: uuid(), creadoEn: ahora() })
+  }
+
+  async guardarCaja(c: Caja): Promise<Caja> {
+    const e = this.leer()
+    const cajas = e.maestros.cajas ?? []
+    const nueva: Caja = {
+      ...c, prefijo: (c.prefijo ?? '').trim().toUpperCase(), nombre: (c.nombre ?? '').trim(), activo: c.activo ?? true,
+    }
+    const anterior = cajas.find((x) => x.prefijo === nueva.prefijo)
+    const errores = soloErrores(validarCaja(nueva, cajas.filter((x) => x.prefijo !== nueva.prefijo)))
+    if (anterior && anterior.bodega !== nueva.bodega && e.ventas.some((v) => v.cajaPrefijo === nueva.prefijo && !v.anulada)) {
+      errores.push({ campo: 'bodega', mensaje: `La caja ${nueva.prefijo} ya tiene ventas en su sitio: crea otra caja para el sitio nuevo.` })
+    }
+    lanzarSiHay(errores)
+    const i = cajas.findIndex((x) => x.prefijo === nueva.prefijo)
+    if (i >= 0) cajas[i] = nueva
+    else cajas.push(nueva)
+    e.maestros.cajas = cajas
+    this.escribir(e)
+    return structuredClone(nueva)
+  }
+
+  async listarClientes(): Promise<Cliente[]> {
+    return structuredClone([...this.leer().clientes].sort((a, b) => a.nombre.localeCompare(b.nombre, 'es')))
+  }
+
+  async guardarCliente(c: Cliente): Promise<Cliente> {
+    const e = this.leer()
+    const anterior = c.id ? e.clientes.find((x) => x.id === c.id) : undefined
+    const nuevo: Cliente = {
+      ...structuredClone(c), id: c.id || uuid(), nombre: (c.nombre ?? '').trim(), activo: c.activo ?? true,
+      creadoEn: anterior?.creadoEn ?? c.creadoEn ?? ahora(),
+    }
+    const tel = (c.telefono ?? '').trim()
+    // Se guarda con 57 adelante; si no es válido se deja como vino y validarCliente lo rechaza.
+    if (tel) nuevo.telefono = normalizarTelefono(tel) ?? tel
+    else delete nuevo.telefono
+    lanzarSiHay(soloErrores(validarCliente(nuevo, e.clientes.filter((x) => x.id !== nuevo.id))))
+    const i = e.clientes.findIndex((x) => x.id === nuevo.id)
+    if (i >= 0) e.clientes[i] = nuevo
+    else e.clientes.push(nuevo)
+    this.escribir(e)
+    return structuredClone(nuevo)
+  }
+
+  async registrarVenta(v: NuevaVenta): Promise<Venta> {
+    const e = this.leer()
+    const ya = v.id ? e.ventas.find((x) => x.id === v.id) : undefined
+    if (ya) return structuredClone(ya)
+    if (!v.id) throw err('id', 'La venta no trae id: vuelve a intentarlo desde la caja.')
+    if (e.ventas.some((x) => x.codigo === v.codigo)) {
+      throw err('codigo', `Ya existe otra venta con el código ${v.codigo}. Revisa el contador de la caja ${v.cajaPrefijo}.`)
+    }
+    const cliente = v.clienteId ? e.clientes.find((x) => x.id === v.clienteId) : undefined
+    if (v.clienteId && !cliente) throw err('clienteId', 'El cliente de la venta no existe.')
+    lanzarSiHay(soloErrores(validarVenta(v, e.maestros, cliente, this.saldoDe(e, cliente))))
+    const venta: Venta = { ...structuredClone(v), sincronizadoEn: ahora() }
+    e.ventas.push(venta)
+    this.escribir(e)
+    return structuredClone(venta)
+  }
+
+  async anularVenta(id: string, motivo: string, por: string): Promise<Venta> {
+    const e = this.leer()
+    const v = e.ventas.find((x) => x.id === id)
+    if (!v) throw err('id', 'No se encontró la venta.')
+    if (v.anulada) throw err('id', `La venta ${v.codigo} ya está anulada.`)
+    if (!motivo?.trim()) throw err('motivo', 'Escribe el motivo de la anulación.')
+    if (!por?.trim()) throw err('por', 'Escribe quién anula la venta.')
+    v.anulada = { fecha: ahora(), motivo: motivo.trim(), por: por.trim() }
+    this.escribir(e)
+    return structuredClone(v)
+  }
+
+  async listarVentas(filtro?: { desde?: string; hasta?: string; bodega?: string; cajaPrefijo?: string; clienteId?: string }): Promise<Venta[]> {
+    const f = filtro ?? {}
+    return structuredClone(
+      this.leer().ventas
+        .filter((v) => !f.desde || v.fecha >= f.desde)
+        .filter((v) => !f.hasta || v.fecha <= f.hasta)
+        .filter((v) => !f.bodega || v.bodega === f.bodega)
+        .filter((v) => !f.cajaPrefijo || v.cajaPrefijo === f.cajaPrefijo)
+        .filter((v) => !f.clienteId || v.clienteId === f.clienteId)
+        .sort((a, b) => b.fecha.localeCompare(a.fecha) || b.creadoEn.localeCompare(a.creadoEn) || b.codigo.localeCompare(a.codigo)),
+    )
+  }
+
+  async registrarAbono(a: NuevoAbono): Promise<AbonoCartera> {
+    const e = this.leer()
+    const ya = a.id ? e.abonos.find((x) => x.id === a.id) : undefined
+    if (ya) return structuredClone(ya)
+    if (!a.id) throw err('id', 'El abono no trae id: vuelve a intentarlo.')
+    const cliente = e.clientes.find((x) => x.id === a.clienteId)
+    const errores = soloErrores(validarAbono(a, e.clientes, this.saldoDe(e, cliente)))
+    if (a.cajaPrefijo && !(e.maestros.cajas ?? []).some((c) => c.prefijo === a.cajaPrefijo)) {
+      errores.push({ campo: 'cajaPrefijo', mensaje: `La caja ${a.cajaPrefijo} no existe.` })
+    }
+    lanzarSiHay(errores)
+    const abono: AbonoCartera = { ...structuredClone(a), sincronizadoEn: ahora() }
+    e.abonos.push(abono)
+    this.escribir(e)
+    return structuredClone(abono)
+  }
+
+  async listarAbonos(filtro?: { clienteId?: string }): Promise<AbonoCartera[]> {
+    const f = filtro ?? {}
+    return structuredClone(
+      this.leer().abonos
+        .filter((a) => !f.clienteId || a.clienteId === f.clienteId)
+        .sort((a, b) => b.fecha.localeCompare(a.fecha) || b.creadoEn.localeCompare(a.creadoEn)),
+    )
+  }
+
+  async registrarMovimientoCaja(m: NuevoMovimientoCaja): Promise<MovimientoCaja> {
+    const e = this.leer()
+    const ya = m.id ? e.movimientosCaja.find((x) => x.id === m.id) : undefined
+    if (ya) return structuredClone(ya)
+    if (!m.id) throw err('id', 'El movimiento no trae id: vuelve a intentarlo.')
+    lanzarSiHay(soloErrores(validarMovimientoCaja(m, e.maestros.cajas ?? [], e.movimientosCaja)))
+    const mov: MovimientoCaja = { ...structuredClone(m), sincronizadoEn: ahora() }
+    e.movimientosCaja.push(mov)
+    this.escribir(e)
+    return structuredClone(mov)
+  }
+
+  async listarMovimientosCaja(filtro?: { cajaPrefijo?: string; desde?: string; hasta?: string }): Promise<MovimientoCaja[]> {
+    const f = filtro ?? {}
+    return structuredClone(
+      this.leer().movimientosCaja
+        .filter((m) => !f.cajaPrefijo || m.cajaPrefijo === f.cajaPrefijo)
+        .filter((m) => !f.desde || m.fecha >= f.desde)
+        .filter((m) => !f.hasta || m.fecha <= f.hasta)
+        .sort((a, b) => b.fecha.localeCompare(a.fecha) || b.creadoEn.localeCompare(a.creadoEn)),
+    )
+  }
+
+  async registrarCierreCaja(c: NuevoCierreCaja): Promise<CierreCaja> {
+    const e = this.leer()
+    const ya = c.id ? e.cierres.find((x) => x.id === c.id) : undefined
+    if (ya) return structuredClone(ya)
+    if (!c.id) throw err('id', 'El cierre no trae id: vuelve a intentarlo.')
+    if (e.cierres.some((x) => x.cajaPrefijo === c.cajaPrefijo && x.fecha === c.fecha)) {
+      throw err('fecha', `La caja ${c.cajaPrefijo} ya se cerró el ${c.fecha}: una caja se cierra una sola vez por día.`)
+    }
+    lanzarSiHay(soloErrores(validarCierre(c, e.maestros.cajas ?? [], e.cierres)))
+    const cierre: CierreCaja = { ...structuredClone(c), sincronizadoEn: ahora() }
+    e.cierres.push(cierre)
+    this.escribir(e)
+    return structuredClone(cierre)
+  }
+
+  async listarCierresCaja(filtro?: { cajaPrefijo?: string; desde?: string; hasta?: string }): Promise<CierreCaja[]> {
+    const f = filtro ?? {}
+    return structuredClone(
+      this.leer().cierres
+        .filter((c) => !f.cajaPrefijo || c.cajaPrefijo === f.cajaPrefijo)
+        .filter((c) => !f.desde || c.fecha >= f.desde)
+        .filter((c) => !f.hasta || c.fecha <= f.hasta)
+        .sort((a, b) => b.fecha.localeCompare(a.fecha) || a.cajaPrefijo.localeCompare(b.cajaPrefijo)),
+    )
+  }
+
+  async crearTraslado(t: NuevoTraslado): Promise<Traslado> {
+    const e = this.leer()
+    const ya = t.id ? e.traslados.find((x) => x.id === t.id) : undefined
+    if (ya) return structuredClone(ya)
+    if (!t.id) throw err('id', 'El traslado no trae id: vuelve a intentarlo.')
+    if (e.traslados.some((x) => x.codigo === t.codigo)) {
+      throw err('codigo', `Ya existe otro traslado con el código ${t.codigo}. Revisa el contador de la caja ${t.cajaPrefijo}.`)
+    }
+    lanzarSiHay(soloErrores(validarTraslado(t, e.maestros, this.stockDe(e))))
+    const traslado: Traslado = { ...structuredClone(t), estado: 'EN_CAMINO', sincronizadoEn: ahora() }
+    e.traslados.push(traslado)
+    for (const l of traslado.lineas) {
+      if (!(l.cantidad > 0)) continue
+      this.agregarMovProducto(e, {
+        sku: l.sku, referenciaCod: l.referenciaCod, talla: l.talla, tono: l.tono, calidad: l.calidad,
+        cantidad: -l.cantidad, fecha: traslado.fecha, tipo: 'TRASLADO_SALIDA', bodega: traslado.origen,
+        trasladoId: traslado.id, registradoPor: traslado.enviadoPor,
+      })
+    }
+    this.escribir(e)
+    return structuredClone(traslado)
+  }
+
+  async recibirTraslado(id: string, recibido: LineaSku[], por: string): Promise<Traslado> {
+    const e = this.leer()
+    const t = e.traslados.find((x) => x.id === id)
+    if (!t) throw err('id', 'No se encontró el traslado.')
+    if (t.estado === 'RECIBIDO') throw err('estado', `El traslado ${t.codigo} ya se recibió: no se puede recibir dos veces.`)
+    const errores = soloErrores(validarRecepcion(t, recibido))
+    if (!por?.trim()) errores.push({ campo: 'por', mensaje: 'Escribe quién recibe el traslado.' })
+    lanzarSiHay(errores)
+    const llegaron = structuredClone(recibido).filter((l) => l.cantidad > 0)
+    t.estado = 'RECIBIDO'
+    t.recibido = llegaron
+    t.recibidoPor = por.trim()
+    t.recibidoEn = ahora()
+    t.sincronizadoEn = ahora()
+    for (const l of llegaron) {
+      this.agregarMovProducto(e, {
+        sku: l.sku, referenciaCod: l.referenciaCod, talla: l.talla, tono: l.tono, calidad: l.calidad,
+        cantidad: l.cantidad, fecha: hoy(), tipo: 'TRASLADO_ENTRADA', bodega: t.destino, trasladoId: t.id,
+        registradoPor: t.recibidoPor,
+      })
+    }
+    this.escribir(e)
+    return structuredClone(t)
+  }
+
+  async listarTraslados(filtro?: { bodega?: string; estado?: Traslado['estado'] }): Promise<Traslado[]> {
+    const f = filtro ?? {}
+    return structuredClone(
+      this.leer().traslados
+        .filter((t) => !f.bodega || t.origen === f.bodega || t.destino === f.bodega)
+        .filter((t) => !f.estado || t.estado === f.estado)
+        .sort((a, b) => b.fecha.localeCompare(a.fecha) || b.creadoEn.localeCompare(a.creadoEn)),
+    )
+  }
+
+  async registrarConteo(c: NuevoConteo): Promise<ConteoFisico> {
+    const e = this.leer()
+    const ya = c.id ? e.conteos.find((x) => x.id === c.id) : undefined
+    if (ya) return structuredClone(ya)
+    const errores: ErrorValidacion[] = []
+    if (!c.id) errores.push({ campo: 'id', mensaje: 'El conteo no trae id: vuelve a intentarlo.' })
+    if (!BODEGAS.some((b) => b.id === c.bodega)) errores.push({ campo: 'bodega', mensaje: 'Elige el sitio que se contó.' })
+    if (!/^\d{4}-\d{2}-\d{2}$/.test(c.fecha ?? '')) errores.push({ campo: 'fecha', mensaje: 'La fecha del conteo no es válida.' })
+    if (!c.registradoPor?.trim()) errores.push({ campo: 'registradoPor', mensaje: 'Escribe quién hizo el conteo.' })
+    if (!(c.lineas ?? []).length) errores.push({ campo: 'lineas', mensaje: 'El conteo no tiene prendas.' })
+    const vistos = new Set<string>()
+    for (const l of c.lineas ?? []) {
+      if (!l.sku) { errores.push({ campo: 'lineas', mensaje: 'Hay una línea sin SKU.' }); continue }
+      if (vistos.has(l.sku)) errores.push({ campo: 'lineas', mensaje: `El SKU ${l.sku} está repetido en el conteo.` })
+      vistos.add(l.sku)
+      if (!Number.isInteger(l.contado) || l.contado < 0) errores.push({ campo: 'lineas', mensaje: `${l.sku}: lo contado debe ser un número entero, 0 o más.` })
+      if (!Number.isInteger(l.sistema)) errores.push({ campo: 'lineas', mensaje: `${l.sku}: el saldo del sistema no es válido.` })
+    }
+    lanzarSiHay(errores)
+    const conteo: ConteoFisico = { ...structuredClone(c), sincronizadoEn: ahora() }
+    e.conteos.push(conteo)
+    for (const m of movimientosDeConteo(c)) this.agregarMovProducto(e, m)
+    this.escribir(e)
+    return structuredClone(conteo)
+  }
+
+  async listarConteos(filtro?: { bodega?: string }): Promise<ConteoFisico[]> {
+    const f = filtro ?? {}
+    return structuredClone(
+      this.leer().conteos
+        .filter((c) => !f.bodega || c.bodega === f.bodega)
+        .sort((a, b) => b.fecha.localeCompare(a.fecha) || b.creadoEn.localeCompare(a.creadoEn)),
+    )
+  }
+
+  async listarMovimientosProducto(filtro?: { bodega?: string; sku?: Sku }): Promise<MovimientoProducto[]> {
+    const f = filtro ?? {}
+    return structuredClone(
+      this.leer().movProducto
+        .filter((m) => !f.bodega || m.bodega === f.bodega)
+        .filter((m) => !f.sku || m.sku === f.sku)
+        .sort((a, b) => a.fecha.localeCompare(b.fecha) || a.creadoEn.localeCompare(b.creadoEn)),
+    )
+  }
+
+  async ultimosConsecutivos(cajaPrefijo: string): Promise<{ ventas: number; traslados: number }> {
+    const e = this.leer()
+    const p = (cajaPrefijo ?? '').trim().toUpperCase()
+    const mayor = (xs: { cajaPrefijo: string; consecutivo: number }[]) =>
+      xs.filter((x) => x.cajaPrefijo === p).reduce((mx, x) => Math.max(mx, x.consecutivo || 0), 0)
+    return { ventas: mayor(e.ventas), traslados: mayor(e.traslados) }
+  }
+
+  estadoSync(): EstadoSync {
+    return { enLinea: true, pendientes: 0 }
+  }
+
+  async sincronizar(): Promise<EstadoSync> {
+    return this.estadoSync()
   }
 
   // ---------- avisos ----------

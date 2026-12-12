@@ -71,7 +71,7 @@ export default function Referencias() {
                       {!r.consumoTelaM && <span className="chip cu">Sin consumo</span>}
                     </div>
                     <div className="muted" style={{ fontSize: 14 }}>
-                      Tallas {r.tallas.join(', ')} · mayor {money(r.precioMayor)} · detal {money(r.precioDetal)}
+                      Tallas {r.tallas.join(', ')} · mayor {money(r.precioMayor)} · detal {money(r.precioDetal)}{r.precioSegunda ? ` · segunda ${money(r.precioSegunda)}` : ''}
                       {r.consumoTelaM ? ` · ${decimal(r.consumoTelaM)} m por prenda` : ''}
                       {r.anchoConsumoM ? ` (ancho ${decimal(r.anchoConsumoM)} m)` : ''}
                     </div>

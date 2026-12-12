@@ -1,0 +1,101 @@
+/* Punto de venta (v4). Móvil primero: la vendedora está de pie, con una mano, y con clientes esperando. */
+
+.cabecera { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 8px; margin-bottom: 10px }
+.cabecera h1 { margin: 0 }
+.fila { display: flex; flex-wrap: wrap; gap: 8px; align-items: center }
+.filaEntre { display: flex; gap: 8px; align-items: center; justify-content: space-between }
+.col { display: flex; flex-direction: column; gap: 8px }
+.grid2 { display: grid; grid-template-columns: repeat(auto-fit, minmax(150px, 1fr)); gap: 10px; margin-bottom: 10px }
+.peq { font-size: 13px; color: var(--muted) }
+.grande { font-size: 22px; font-weight: 800 }
+.enorme { font-size: 34px; font-weight: 800; line-height: 1.1 }
+.der { text-align: right }
+
+/* Botones grandes */
+.big { min-height: 56px; font-size: 18px; padding: 12px 18px; border-radius: 10px }
+.ancho { width: 100% }
+.verde { background: var(--ok); border-color: var(--ok); color: #fff }
+.rojoBtn { background: var(--bad); border-color: var(--bad); color: #fff }
+.btnRed { width: 52px; min-width: 52px; min-height: 52px; font-size: 24px; padding: 0; border-radius: 10px }
+.link { background: none; border: none; color: var(--denim-2); text-decoration: underline; cursor: pointer; min-height: 44px; padding: 0 4px; font: inherit }
+
+/* Avisos */
+.aviso { background: #fff6d6; color: #7a5a00; border: 1px solid #f0d97a; padding: 10px 12px; border-radius: 8px; margin: 8px 0 }
+.info { background: var(--copper-soft); color: var(--copper); padding: 10px 12px; border-radius: 8px; margin: 8px 0; font-weight: 600 }
+.ok { background: var(--ok-soft); color: var(--ok); padding: 10px 12px; border-radius: 8px; margin: 8px 0; font-weight: 600 }
+.mayor { background: var(--ok-soft); color: var(--ok); border: 2px solid var(--ok); padding: 10px 12px; border-radius: 10px; font-weight: 700; font-size: 17px }
+.detal { background: var(--copper-soft); color: var(--copper); border: 2px solid var(--copper); padding: 10px 12px; border-radius: 10px; font-weight: 700; font-size: 17px }
+
+/* Escáner */
+.scan { display: flex; gap: 8px }
+.scan input { flex: 1; font-size: 18px; min-height: 52px }
+.video { width: 100%; max-height: 260px; object-fit: cover; border-radius: 10px; background: #000; margin-top: 8px }
+.flash { animation: flash .5s }
+@keyframes flash { from { background: var(--ok-soft) } to { background: var(--panel) } }
+
+/* Chips grandes para buscar a mano */
+.chips { display: flex; flex-wrap: wrap; gap: 8px; margin: 6px 0 10px }
+.chipG { min-height: 48px; min-width: 56px; padding: 8px 14px; border-radius: 10px; border: 1px solid var(--line); background: #fff; font-weight: 600; cursor: pointer }
+.chipG[aria-pressed='true'] { background: var(--denim-2); border-color: var(--denim-2); color: #fff }
+.chipG small { display: block; font-weight: 400; font-size: 12px; opacity: .8 }
+
+/* Carrito */
+.item { border: 1px solid var(--line); border-radius: 10px; padding: 10px 12px; margin-bottom: 8px; background: #fff }
+.itemDev { border-left: 5px solid var(--bad); background: #fffafa }
+.itemTitulo { font-weight: 700; font-size: 17px }
+.cant { min-width: 40px; text-align: center; font-size: 22px; font-weight: 800 }
+.precio { width: 130px; text-align: right; font-size: 17px }
+.rebaja { color: var(--bad); font-weight: 700; font-size: 14px }
+.tachado { text-decoration: line-through; color: var(--muted); font-size: 13px }
+
+/* Barra de total fija abajo */
+.barra { position: sticky; bottom: 0; z-index: 5; background: var(--panel); border-top: 2px solid var(--line); padding: 10px 0 12px; margin-top: 12px; display: flex; gap: 10px; align-items: center; justify-content: space-between }
+
+/* Interruptor */
+.switch { flex-direction: row; align-items: center; gap: 10px; min-height: 52px; color: var(--ink); font-size: 17px; font-weight: 600 }
+.switch input { width: 26px; height: 26px; min-height: 0 }
+
+/* Pagos */
+.medios { display: grid; grid-template-columns: repeat(2, 1fr); gap: 8px; margin: 8px 0 }
+.medio { min-height: 60px; font-size: 18px; font-weight: 700; border-radius: 10px; border: 2px solid var(--line); background: #fff; cursor: pointer }
+.medio[aria-pressed='true'] { border-color: var(--denim-2); background: #e8effa; color: var(--denim) }
+.medio:disabled { opacity: .45; cursor: not-allowed }
+.pago { border: 1px solid var(--line); border-radius: 10px; padding: 10px 12px; margin-bottom: 8px }
+.vueltas { background: var(--ok-soft); color: var(--ok); border-radius: 10px; padding: 12px; text-align: center }
+.falta { background: var(--bad-soft); color: var(--bad); border-radius: 10px; padding: 12px; text-align: center }
+.billetes { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 6px }
+.billetes button { min-height: 48px; padding: 6px 12px }
+
+/* Diferencia del cierre */
+.sobra { background: var(--ok-soft); color: var(--ok); border-radius: 12px; padding: 16px; text-align: center }
+.faltaG { background: var(--bad-soft); color: var(--bad); border-radius: 12px; padding: 16px; text-align: center }
+.cuadra { background: #e8effa; color: var(--denim); border-radius: 12px; padding: 16px; text-align: center }
+
+/* Listas tipo tarjeta */
+.lista { display: flex; flex-direction: column; gap: 8px }
+.tarjeta { display: grid; grid-template-columns: 1fr auto; gap: 2px 12px; align-items: center; width: 100%; text-align: left; background: var(--panel); border: 1px solid var(--line); border-radius: 10px; padding: 12px 14px; cursor: pointer; min-height: 64px; font: inherit; color: inherit }
+.tarjeta.abierta { border-color: var(--denim-2); box-shadow: 0 0 0 2px var(--denim-2) inset }
+.anulada { opacity: .6 }
+.anulada .grande { text-decoration: line-through }
+
+/* Resumen */
+.resumen { display: grid; grid-template-columns: repeat(auto-fit, minmax(140px, 1fr)); gap: 8px; margin-bottom: 12px }
+.dato { background: var(--panel); border: 1px solid var(--line); border-radius: 8px; padding: 10px 12px }
+.dato small { display: block; color: var(--muted); font-size: 13px }
+.dato b { font-size: 20px }
+.dato.destacado { border: 2px solid var(--denim-2) }
+
+/* Pestañas */
+.tabs { display: flex; gap: 4px; overflow-x: auto; margin-bottom: 12px; border-bottom: 2px solid var(--line) }
+.tab { border: none; background: none; padding: 10px 14px; min-height: 48px; cursor: pointer; font-weight: 600; color: var(--muted); white-space: nowrap; border-bottom: 3px solid transparent; margin-bottom: -2px; font-size: 16px }
+.tab.activa { color: var(--denim); border-bottom-color: var(--denim) }
+
+/* Confirmación grande */
+.confirmar { position: fixed; inset: 0; background: rgba(22, 33, 58, .55); z-index: 50; display: flex; align-items: flex-end; justify-content: center; padding: 12px }
+.confirmarCaja { background: #fff; border-radius: 14px; padding: 18px; width: 100%; max-width: 520px; display: flex; flex-direction: column; gap: 10px; max-height: 92vh; overflow: auto }
+.confirmarTexto { font-size: 22px; font-weight: 800; margin: 0; line-height: 1.25 }
+
+.admin { border: 2px dashed var(--copper); border-radius: 10px; padding: 12px; margin: 10px 0 }
+.admin > b:first-child { color: var(--copper); display: block; margin-bottom: 6px }
+.fin { text-align: center; padding: 18px 12px }
+.check { flex-direction: row; align-items: center; gap: 8px; min-height: 44px; color: var(--ink) }

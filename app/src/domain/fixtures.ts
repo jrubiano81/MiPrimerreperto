@@ -12,10 +12,12 @@
  *   Calidad (30 nov) — 135 primera, 2 segunda (responsable WA).  Ingreso a bodega (1 dic) — todo.
  */
 import type {
+  AbonoCartera, Caja, Cliente, LineaSku, LineaVenta, MedioPago, MovimientoCaja, PagoVenta, Venta,
   IngresoBodega, Insumo, InspeccionCalidad, LineaFicha, LineaRemision, Maestros, MovimientoMaterial, OrdenCorte,
   Referencia, Remision, RolloTela, Tela, Tercero, Tono,
 } from './types'
 import { RUTA_DEFECTO } from './types'
+import { parseSku, precioLista, totalVenta } from './ventas'
 
 // ---------- Maestros ----------
 
@@ -472,4 +474,97 @@ export const INGRESOS_400: IngresoBodega[] = [
 export function lote400(hasta: string = '2026-12-31') {
   const hastaF = <T extends { fecha: string }>(xs: T[]) => structuredClone(xs.filter((x) => x.fecha <= hasta))
   return { orden: ORDEN_400, remisiones: hastaF(REMISIONES_400), inspecciones: hastaF(INSPECCIONES_400), ingresos: hastaF(INGRESOS_400) }
+}
+
+// ---------- Punto de venta (v4) ----------
+
+export const CAJAS: Caja[] = [
+  { prefijo: 'M1', bodega: 'MADRUGON-1', nombre: 'Puesto 1 · celular de Andrea', activo: true },
+  { prefijo: 'M2', bodega: 'MADRUGON-2', nombre: 'Puesto 2 · celular de Yuli', activo: true },
+  { prefijo: 'BD', bodega: 'BODEGA', nombre: 'Bodega · PC', activo: true },
+  { prefijo: 'M9', bodega: 'MADRUGON-1', nombre: 'Celular viejo', activo: false },
+]
+
+/** Maestros con cajas y precio de segunda en el Skinny ($30.000). La Chaqueta Flecos queda SIN precio de segunda. */
+export function maestrosPos(): Maestros {
+  const m = maestros()
+  m.cajas = structuredClone(CAJAS)
+  m.referencias.find((r) => r.cod === 'SK')!.precioSegunda = 30000
+  return m
+}
+
+export const CLIENTES: Cliente[] = [
+  {
+    id: 'cli-dora', nombre: 'Dora Cárdenas', telefono: '573001234567', tipo: 'MAYORISTA', ciudad: 'Bucaramanga',
+    credito: { cupo: 500000, plazoDias: 30 }, activo: true, creadoEn: '2026-10-01T08:00:00-05:00',
+  },
+  { id: 'cli-pedro', nombre: 'Pedro Ruiz', telefono: '573109876543', tipo: 'DETAL', activo: true, creadoEn: '2026-10-01T08:00:00-05:00' },
+  {
+    id: 'cli-marta', nombre: 'Marta Gil', telefono: '573155550000', tipo: 'MAYORISTA', credito: { cupo: 1000000, plazoDias: 15 },
+    activo: false, creadoEn: '2026-10-01T08:00:00-05:00',
+  },
+]
+
+/**
+ * Línea de venta a partir del SKU: ['PT-SK-10-NG', 2] lleva 2 al precio de lista (`tipo`); cantidad negativa = devuelve.
+ * `precio` sin definir = precio de lista.
+ */
+export function lineaVenta(sku: string, cantidad: number, tipo: 'MAYOR' | 'DETAL' = 'DETAL', extra: Partial<LineaVenta> = {}): LineaVenta {
+  const m = maestrosPos()
+  const p = parseSku(sku, m)
+  if (!p) throw new Error(`SKU de prueba inválido: ${sku}`)
+  const ref = m.referencias.find((r) => r.cod === p.referenciaCod)!
+  const lista = precioLista(ref, p.calidad, tipo)
+  const l: LineaVenta = { ...p, cantidad, precioLista: lista, precio: lista }
+  if (cantidad < 0) l.reingresa = true
+  return { ...l, ...extra }
+}
+
+export function lineaSku(sku: string, cantidad: number): LineaSku {
+  const p = parseSku(sku, maestrosPos())
+  if (!p) throw new Error(`SKU de prueba inválido: ${sku}`)
+  return { ...p, cantidad }
+}
+
+/** Venta de prueba en la caja M1 (Madrugón 1). El total se calcula de las líneas; pagos por defecto: todo en efectivo. */
+export function crearVenta(parcial: Partial<Venta> & Pick<Venta, 'lineas'>): Venta {
+  secuencia++
+  const consecutivo = parcial.consecutivo ?? secuencia
+  const prefijo = parcial.cajaPrefijo ?? 'M1'
+  const total = totalVenta(parcial.lineas)
+  const pagos: PagoVenta[] = total === 0 ? [] : [{ medio: 'EFECTIVO', valor: total }]
+  return {
+    id: `venta-${secuencia}`,
+    codigo: `${prefijo}-${String(consecutivo).padStart(4, '0')}`,
+    cajaPrefijo: prefijo,
+    consecutivo,
+    bodega: CAJAS.find((c) => c.prefijo === prefijo)?.bodega ?? 'MADRUGON-1',
+    fecha: '2026-12-12',
+    tipoPrecio: 'DETAL',
+    total,
+    pagos,
+    vendedor: 'andrea',
+    creadoEn: '2026-12-12T05:30:00-05:00',
+    ...parcial,
+  }
+}
+
+/** Atajo de pagos: pagos(['EFECTIVO', 50000], ['NEQUI', 34000]). */
+export function pagos(...ps: [MedioPago, number][]): PagoVenta[] {
+  return ps.map(([medio, valor]) => ({ medio, valor }))
+}
+
+export function crearAbono(parcial: Partial<AbonoCartera> & Pick<AbonoCartera, 'clienteId' | 'valor' | 'fecha'>): AbonoCartera {
+  secuencia++
+  return {
+    id: `abono-${secuencia}`, medio: 'EFECTIVO', registradoPor: 'andrea', creadoEn: `${parcial.fecha}T10:00:00-05:00`, ...parcial,
+  }
+}
+
+export function crearMovCaja(parcial: Partial<MovimientoCaja> & Pick<MovimientoCaja, 'tipo' | 'valor'>): MovimientoCaja {
+  secuencia++
+  return {
+    id: `movcaja-${secuencia}`, cajaPrefijo: 'M1', fecha: '2026-12-12', concepto: '', registradoPor: 'andrea',
+    creadoEn: '2026-12-12T05:00:00-05:00', ...parcial,
+  }
 }

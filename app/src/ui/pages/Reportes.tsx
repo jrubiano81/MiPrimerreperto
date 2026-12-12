@@ -7,9 +7,15 @@ import TabCostos from '../reportes/TabCostos'
 import TabCumplimiento from '../reportes/TabCumplimiento'
 import TabEficiencia from '../reportes/TabEficiencia'
 import TabTintoreria from '../reportes/TabTintoreria'
+import TabVentas from '../reportes/TabVentas'
+import TabCartera from '../reportes/TabCartera'
+import TabRotacion from '../reportes/TabRotacion'
 import s from '../reportes/reportes.module.css'
 
 const TABS = [
+  ['ventas', 'Ventas'],
+  ['cartera', 'Cartera'],
+  ['rotacion', 'Rotación'],
   ['cortes', 'Cortes por satélite'],
   ['tintoreria', 'Tintorería'],
   ['ordenes', 'Cumplimiento y calidad'],
@@ -21,7 +27,7 @@ type Tab = (typeof TABS)[number][0]
 export default function Reportes() {
   const { datos, error } = useDatos()
   const [params, setParams] = useSearchParams()
-  const tab: Tab = (TABS.find(([k]) => k === params.get('tab'))?.[0]) ?? 'cortes'
+  const tab: Tab = (TABS.find(([k]) => k === params.get('tab'))?.[0]) ?? 'ventas'
   const hoyStr = hoy()
 
   if (!datos) return <Estado titulo="Reportes" error={error} />
@@ -38,6 +44,9 @@ export default function Reportes() {
           </button>
         ))}
       </div>
+      {tab === 'ventas' && <TabVentas datos={datos} />}
+      {tab === 'cartera' && <TabCartera datos={datos} />}
+      {tab === 'rotacion' && <TabRotacion datos={datos} />}
       {tab === 'cortes' && <TabCortes datos={datos} hoyStr={hoyStr} />}
       {tab === 'tintoreria' && <TabTintoreria datos={datos} />}
       {tab === 'ordenes' && <TabCumplimiento datos={datos} hoyStr={hoyStr} />}
