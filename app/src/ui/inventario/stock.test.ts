@@ -1,7 +1,8 @@
 import { describe, expect, it } from 'vitest'
 import type { IngresoBodega, LineaSku, Maestros, MovimientoProducto, OrdenCorte, StockProducto, Traslado, Venta } from '../../domain/types'
+import { lineasConteo } from '../../domain/inventario'
 import {
-  armarLineasConteo, codigoTraslado, compararRecepcion, fijarLinea, kardexSku, ordenarDiferencias, prendaDesdeSku,
+  compararRecepcion, fijarLinea, kardexSku, ordenarDiferencias,
   recibidoParaGuardar, resolverCodigo, resumenAjuste, stockDe, sumarLinea, textoRemisionTraslado, totalesPorSitio,
 } from './stock'
 
@@ -18,12 +19,6 @@ const fila = (sku: string, talla: string, bodega: string, cantidad: number): Sto
   ({ sku, referenciaCod: 'SK', talla, tono: 'NG', calidad: 'PRIMERA', bodega, cantidad })
 
 describe('lectura de códigos', () => {
-  it('arma la prenda desde el SKU (con y sin tono, segunda)', () => {
-    expect(prendaDesdeSku('pt-sk-10-ng-2da', maestros)).toEqual({ sku: 'PT-SK-10-NG-2DA', referenciaCod: 'SK', talla: '10', tono: 'NG', calidad: 'SEGUNDA' })
-    expect(prendaDesdeSku('PT-SK-08', maestros)?.tono).toBe('')
-    expect(prendaDesdeSku('PT-SK-12-NG', maestros)).toBeNull() // talla que no es de la referencia
-    expect(prendaDesdeSku('PT-XX-10', maestros)).toBeNull()
-  })
   it('resuelve el número del código de barras al SKU', () => {
     const codigos = [{ sku: 'PT-SK-10-NG', codigo: '77000000005', creadoEn: '' }]
     expect(resolverCodigo(' 77000000005 ', codigos, maestros, [])?.sku).toBe('PT-SK-10-NG')
@@ -63,9 +58,6 @@ describe('recepción de traslados', () => {
     const r = recibidoParaGuardar(enviado, [linea('PT-SK-06-NG', '06', 5), linea('PT-SK-10-NG', '10', 1)])
     expect(r.map((l) => [l.sku, l.cantidad])).toEqual([['PT-SK-06-NG', 3], ['PT-SK-08-NG', 0]])
   })
-  it('código del traslado con el prefijo de la caja', () => {
-    expect(codigoTraslado('BD', 4, 7)).toEqual({ consecutivo: 8, codigo: 'BD-T008' })
-  })
   it('remisión en palabras con lo que no llegó', () => {
     const t: Traslado = {
       id: 't1', codigo: 'BD-T001', cajaPrefijo: 'BD', consecutivo: 1, fecha: '2026-12-11', origen: 'BODEGA',
@@ -102,7 +94,7 @@ describe('kardex de un SKU', () => {
 describe('conteo', () => {
   it('lo no contado queda en 0 y se resumen los ajustes', () => {
     const st = [fila('PT-SK-06-NG', '06', 'BODEGA', 5), fila('PT-SK-08-NG', '08', 'BODEGA', 3), fila('PT-SK-06-NG', '06', 'MADRUGON-1', 9)]
-    const lineas = armarLineasConteo('BODEGA', [linea('PT-SK-06-NG', '06', 6), linea('PT-SK-10-NG', '10', 2)], st)
+    const lineas = lineasConteo('BODEGA', [linea('PT-SK-06-NG', '06', 6), linea('PT-SK-10-NG', '10', 2)], st)
     const por = new Map(lineas.map((l) => [l.sku, [l.sistema, l.contado]]))
     expect(por.get('PT-SK-06-NG')).toEqual([5, 6])
     expect(por.get('PT-SK-08-NG')).toEqual([3, 0])

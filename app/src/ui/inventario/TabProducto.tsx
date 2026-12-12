@@ -1,10 +1,11 @@
-import { Fragment, useState } from 'react'
+import { useState } from 'react'
 import { Link } from 'react-router-dom'
 import { BODEGAS, type StockProducto } from '../../domain/types'
 import { fecha, nombreBodega, num } from '../format'
 import type { Datos } from '../hooks'
 import { skusParam } from './etiquetas'
-import { enCamino, kardexSku, totalesPorSitio } from './stock'
+import { enTransito } from '../../domain/inventario'
+import { kardexSku, totalesPorSitio } from './stock'
 import s from './inventario.module.css'
 
 export function TabProducto({ datos, stock }: { datos: Datos; stock: StockProducto[] }) {
@@ -37,7 +38,7 @@ export function TabProducto({ datos, stock }: { datos: Datos; stock: StockProduc
   const sinSitio = stock.filter((x) => (!ref || x.referenciaCod === ref) && (!tono || x.tono === tono) && (!talla || x.talla === talla)
     && (!calidad || x.calidad === calidad))
   const porSitio = totalesPorSitio(sinSitio)
-  const camino = enCamino(datos.traslados)
+  const camino = enTransito(datos.traslados)
   const prendasCamino = camino.reduce((a, t) => a + t.prendas, 0)
 
   const refsCon = [...new Set(stock.map((x) => x.referenciaCod))].sort()
@@ -128,6 +129,18 @@ export function TabProducto({ datos, stock }: { datos: Datos; stock: StockProduc
         <Link className="btn" to="/etiquetas">Etiquetas a mano</Link>
       </div>
 
+      {abierta && (() => {
+        const [skuAb, bodAb] = abierta.split('|')
+        return (
+          <div className={s.confirmar} role="dialog" aria-modal="true" onClick={() => setAbierta('')}>
+            <div className={s.confirmarCaja} onClick={(e) => e.stopPropagation()}>
+              <KardexSku datos={datos} sku={skuAb} bodega={bodAb} />
+              <button type="button" className="btn" onClick={() => setAbierta('')}>Cerrar</button>
+            </div>
+          </div>
+        )
+      })()}
+
       {filas.length === 0 ? (
         <p className="panel muted">{stock.length === 0 ? 'Aún no hay producto terminado.' : 'Nada con esos filtros.'}</p>
       ) : (
@@ -136,7 +149,7 @@ export function TabProducto({ datos, stock }: { datos: Datos; stock: StockProduc
           <table className={s.tabla}>
             <thead>
               <tr>
-                <th>Prenda</th><th>Calidad</th><th className="n">Cant.</th><th>Sitio</th><th>Código de barras</th>
+                <th>Prenda</th><th className="n">Cant.</th><th>Calidad</th><th>Sitio</th><th>Código de barras</th>
               </tr>
             </thead>
             <tbody>
@@ -144,29 +157,20 @@ export function TabProducto({ datos, stock }: { datos: Datos; stock: StockProduc
                 const k = `${x.sku}|${x.bodega}`
                 const ab = abierta === k
                 return (
-                  <Fragment key={k}>
-                    <tr className={s.filaClic} onClick={() => setAbierta(ab ? '' : k)} aria-expanded={ab}>
-                      <td>
+                    <tr key={k} className={s.filaClic} onClick={() => setAbierta(ab ? '' : k)} aria-expanded={ab}>
+                      <td className="envuelve">
                         <b>{refPorCod.get(x.referenciaCod)?.nombre ?? x.referenciaCod} T{x.talla}</b> · {nombreTono(x.tono)}
                         <div className={`codigo ${s.peq}`}>{x.sku}</div>
                       </td>
-                      <td>{x.calidad === 'PRIMERA' ? <span className="chip ok">1ra</span> : <span className="chip cu">2da</span>}</td>
                       <td className={`n ${x.cantidad < 0 ? s.rojo : ''}`}><b>{num(x.cantidad)}</b></td>
+                      <td>{x.calidad === 'PRIMERA' ? <span className="chip ok">1ra</span> : <span className="chip cu">2da</span>}</td>
                       <td>{nombreBodega(x.bodega)}</td>
                       <td style={{ fontFamily: 'monospace' }}>{x.codigoBarras ?? <span className="muted">sin código</span>}</td>
                     </tr>
-                    {ab && (
-                      <tr>
-                        <td colSpan={5} style={{ background: 'var(--zero)', position: 'static' }}>
-                          <KardexSku datos={datos} sku={x.sku} bodega={x.bodega} />
-                        </td>
-                      </tr>
-                    )}
-                  </Fragment>
                 )
               })}
             </tbody>
-            <tfoot><tr><th colSpan={2}>Total</th><th className="n">{num(total)}</th><th colSpan={2}></th></tr></tfoot>
+            <tfoot><tr><th>Total</th><th className="n">{num(total)}</th><th colSpan={3}></th></tr></tfoot>
           </table>
         </div>
       )}
@@ -180,7 +184,9 @@ function KardexSku({ datos, sku, bodega }: { datos: Datos; sku: string; bodega: 
   if (filas.length === 0) return <p className="muted" style={{ margin: 0 }}>Sin movimientos de {sku} en {nombreBodega(bodega)}.</p>
   return (
     <div>
-      <b>Movimientos de {sku} en {nombreBodega(bodega)}</b>
+      <b>Movimientos de <span className="codigo">{sku}</span></b>
+      <div className={s.peq}>{nombreBodega(bodega)}</div>
+      <div className="scroll">
       <table className={s.tabla} style={{ marginTop: 4 }}>
         <thead><tr><th>Fecha</th><th>Movimiento</th><th>Documento</th><th className="n">Cant.</th><th className="n">Saldo</th></tr></thead>
         <tbody>
@@ -198,6 +204,8 @@ function KardexSku({ datos, sku, bodega }: { datos: Datos; sku: string; bodega: 
           })}
         </tbody>
       </table>
+      </div>
+      <p className={s.peq} style={{ margin: '6px 0 0' }}>Saldo hoy: <b>{num(saldo)}</b></p>
     </div>
   )
 }

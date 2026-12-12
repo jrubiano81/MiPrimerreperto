@@ -3,11 +3,12 @@ import { Link } from 'react-router-dom'
 import { BODEGAS, type ConteoFisico, type LineaSku, type StockProducto } from '../../domain/types'
 import { fecha, nombreBodega, nuevoId, hoy, num } from '../format'
 import { useCajaLocal, useDatos, useUsuario, type Datos } from '../hooks'
+import { lineasConteo } from '../../domain/inventario'
 import { Confirmar } from '../inventario/comun'
 import { avisoLectura, Escaner } from '../inventario/Escaner'
 import { AgregarPorReferencia, ListaPrendas } from '../inventario/prendas'
 import {
-  armarLineasConteo, calcularStock, cargarAvance, fijarLinea, guardarAvance, nombrePrenda, ordenarDiferencias,
+  calcularStock, cargarAvance, fijarLinea, guardarAvance, nombrePrenda, ordenarDiferencias,
   resolverCodigo, resumenAjuste, sumarLinea, totalPrendas, type AvanceConteo,
 } from '../inventario/stock'
 import { intentar, textoError } from '../inventario/util'
@@ -207,7 +208,7 @@ function Revisar(props: {
   const [confirmar, setConfirmar] = useState(false)
   const [guardando, setGuardando] = useState(false)
   const [error, setError] = useState('')
-  const lineas = ordenarDiferencias(armarLineasConteo(avance.bodega, avance.lineas, stock, avance.referencias.length ? avance.referencias : undefined))
+  const lineas = ordenarDiferencias(lineasConteo(avance.bodega, avance.lineas, stock, avance.referencias.length ? avance.referencias : undefined))
   const r = resumenAjuste(lineas)
   const distintas = lineas.filter((l) => l.contado !== l.sistema)
   const ver = iguales ? lineas : distintas
@@ -254,7 +255,7 @@ function Revisar(props: {
               const d = l.contado - l.sistema
               return (
                 <tr key={l.sku} className={d < 0 ? s.rojoFila : ''}>
-                  <td><b>{nombrePrenda(l, datos.maestros)}</b><div className={`codigo ${s.peq}`}>{l.sku}</div></td>
+                  <td className="envuelve"><b>{nombrePrenda(l, datos.maestros)}</b><div className={`codigo ${s.peq}`}>{l.sku}</div></td>
                   <td className="n">{num(l.sistema)}</td>
                   <td className="n"><b>{num(l.contado)}</b></td>
                   <td className={`n ${d < 0 ? s.rojo : ''}`}>{d > 0 ? '+' : ''}{num(d)}</td>
@@ -329,7 +330,7 @@ function Historial({ datos }: { datos: Datos }) {
                     <tbody>
                       {dif.map((l) => (
                         <tr key={l.sku}>
-                          <td><b>{nombrePrenda(l, datos.maestros)}</b><div className={`codigo ${s.peq}`}>{l.sku}</div></td>
+                          <td className="envuelve"><b>{nombrePrenda(l, datos.maestros)}</b><div className={`codigo ${s.peq}`}>{l.sku}</div></td>
                           <td className="n">{num(l.sistema)}</td><td className="n">{num(l.contado)}</td>
                           <td className={`n ${l.contado < l.sistema ? s.rojo : ''}`}>{l.contado > l.sistema ? '+' : ''}{num(l.contado - l.sistema)}</td>
                         </tr>

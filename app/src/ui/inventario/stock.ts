@@ -2,8 +2,8 @@
  * Producto terminado (v4) sin React: stock con ventas y traslados, lectura de códigos, kardex de un SKU,
  * recepción de traslados, remisión para WhatsApp y avance del conteo guardado en el navegador.
  */
-import { enTransito, lineasConteo, skuInventario, stockProducto } from '../../domain/inventario'
-import { parseSku, siguienteCodigoTraslado } from '../../domain/ventas'
+import { skuInventario, stockProducto } from '../../domain/inventario'
+import { parseSku } from '../../domain/ventas'
 import type {
   CodigoBarras, ConteoFisico, IngresoBodega, LineaSku, Maestros, MovimientoProducto, OrdenCorte, Sku, StockProducto,
   Traslado, Venta,
@@ -23,13 +23,9 @@ interface FuentesStock {
   movProducto: MovimientoProducto[]
 }
 
-/**
- * stockProducto(ingresos, ordenes, maestros, codigos, ventas, movProducto). Se llama con una firma suelta porque
- * el dominio agrega los dos últimos parámetros en paralelo; cuando estén, este puente se puede quitar.
- */
+/** Stock de producto terminado con ventas, conteos y traslados. */
 export function calcularStock(d: FuentesStock): StockProducto[] {
-  const fn = stockProducto as unknown as (...a: unknown[]) => StockProducto[]
-  return fn(d.ingresos, d.ordenes, d.maestros, d.codigos, d.ventas, d.movProducto)
+  return stockProducto(d.ingresos, d.ordenes, d.maestros, d.codigos, d.ventas, d.movProducto)
 }
 
 /** Stock de un sitio: SKU → cantidad. */
@@ -51,20 +47,6 @@ export function totalesPorSitio(stock: StockProducto[]): Map<string, { primera: 
   return m
 }
 
-/** Prendas en camino por traslado (usa domain; si aún no está, las cuenta aquí). */
-export function enCamino(traslados: Traslado[]): ReturnType<typeof enTransito> {
-  try {
-    return enTransito(traslados)
-  } catch {
-    return traslados
-      .filter((t) => t.estado === 'EN_CAMINO')
-      .map((t) => ({
-        trasladoId: t.id, codigo: t.codigo, origen: t.origen, destino: t.destino,
-        prendas: t.lineas.reduce((a, l) => a + l.cantidad, 0),
-      }))
-  }
-}
-
 // ---------------------------------------------------------------- Lectura de códigos
 
 /**
@@ -78,24 +60,7 @@ export function resolverCodigo(texto: string, codigos: CodigoBarras[], maestros:
   const sku = (porCodigo?.sku ?? t).toUpperCase()
   const f = stock.find((x) => x.sku.toUpperCase() === sku)
   if (f) return { sku: f.sku, referenciaCod: f.referenciaCod, talla: f.talla, tono: f.tono, calidad: f.calidad }
-  try {
-    const p = parseSku(porCodigo?.sku ?? sku, maestros)
-    if (p) return p
-  } catch { /* parseSku aún pendiente en el dominio */ }
-  return prendaDesdeSku(porCodigo?.sku ?? sku, maestros)
-}
-
-/** Respaldo simple de parseSku: CAT-REF-TALLA[-TONO][-2DA] con la referencia y la talla en maestros. */
-export function prendaDesdeSku(sku: Sku, maestros: Maestros): Prenda | null {
-  const partes = sku.toUpperCase().split('-')
-  if (partes.length < 3) return null
-  const calidad = partes[partes.length - 1] === '2DA' ? 'SEGUNDA' : 'PRIMERA'
-  if (calidad === 'SEGUNDA') partes.pop()
-  const [cat, refCod, talla, ...resto] = partes
-  const ref = maestros.referencias.find((r) => r.cod.toUpperCase() === refCod && r.categoria.toUpperCase() === cat)
-  if (!ref || !ref.tallas.includes(talla)) return null
-  const tono = resto.join('-')
-  return { sku: skuInventario(ref.categoria, ref.cod, talla, tono, calidad), referenciaCod: ref.cod, talla, tono, calidad }
+  return parseSku(porCodigo?.sku ?? sku, maestros)
 }
 
 /** Nombre corto de la prenda: 'Skinny T10 · Negro (2da)'. */
@@ -217,16 +182,6 @@ export function recibidoParaGuardar(enviado: LineaSku[], leido: LineaSku[]): Lin
   return enviado.map((l) => ({ ...l, cantidad: Math.min(l.cantidad, llego.get(l.sku) ?? 0) }))
 }
 
-/** Siguiente código de traslado de la caja ('BD-T001'). Usa domain; si aún no está, lo arma igual aquí. */
-export function codigoTraslado(prefijo: string, contadorLocal: number, ultimoGuardado: number): { consecutivo: number; codigo: string } {
-  try {
-    return siguienteCodigoTraslado({ prefijo }, contadorLocal, ultimoGuardado)
-  } catch {
-    const consecutivo = Math.max(contadorLocal || 0, ultimoGuardado || 0) + 1
-    return { consecutivo, codigo: `${prefijo}-T${String(consecutivo).padStart(3, '0')}` }
-  }
-}
-
 /** Remisión del traslado para mandar por WhatsApp, en palabras sencillas. */
 export function textoRemisionTraslado(t: Traslado, maestros: Maestros): string {
   const total = totalPrendas(t.lineas)
@@ -259,32 +214,6 @@ export function textoRemisionTraslado(t: Traslado, maestros: Maestros): string {
 export const linkWhatsappTexto = (texto: string) => `https://wa.me/?text=${encodeURIComponent(texto)}`
 
 // ---------------------------------------------------------------- Conteo
-
-/**
- * Líneas del conteo (sistema vs contado). Usa domain/lineasConteo; si aún no está, las arma igual aquí:
- * todo lo que el sistema tiene en el sitio (o de esas referencias) + lo contado; lo no contado = 0.
- */
-export function armarLineasConteo(bodega: string, contado: LineaSku[], stock: StockProducto[], referencias?: string[]): ConteoFisico['lineas'] {
-  try {
-    return lineasConteo(bodega, contado, stock, referencias)
-  } catch {
-    const refs = referencias?.length ? new Set(referencias) : null
-    const m = new Map<Sku, ConteoFisico['lineas'][number]>()
-    const base = (p: Prenda) => ({ sku: p.sku, referenciaCod: p.referenciaCod, talla: p.talla, tono: p.tono, calidad: p.calidad, sistema: 0, contado: 0 })
-    for (const f of stock) {
-      if (f.bodega !== bodega || (refs && !refs.has(f.referenciaCod))) continue
-      const l = m.get(f.sku) ?? base(f)
-      l.sistema += f.cantidad
-      m.set(f.sku, l)
-    }
-    for (const c of contado) {
-      const l = m.get(c.sku) ?? base(c)
-      l.contado += c.cantidad
-      m.set(c.sku, l)
-    }
-    return [...m.values()]
-  }
-}
 
 /** Cuántos SKUs cambian y cuántas prendas suben o bajan. */
 export function resumenAjuste(lineas: ConteoFisico['lineas']): { skus: number; mas: number; menos: number } {

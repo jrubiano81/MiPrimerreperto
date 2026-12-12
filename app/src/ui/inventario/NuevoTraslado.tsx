@@ -1,12 +1,13 @@
 import { useEffect, useState } from 'react'
-import { validarTraslado } from '../../domain/inventario'
+import { esAviso, validarTraslado } from '../../domain/inventario'
+import { siguienteCodigoTraslado } from '../../domain/ventas'
 import { BODEGAS, type Caja, type LineaSku, type NuevoTraslado, type StockProducto, type Traslado } from '../../domain/types'
 import { hoy, nombreBodega, nuevoId, num } from '../format'
 import { contadorCaja, useUsuario, type Datos } from '../hooks'
 import { Confirmar } from './comun'
 import { avisoLectura, Escaner } from './Escaner'
 import { AgregarPorReferencia, ListaPrendas } from './prendas'
-import { codigoTraslado, fijarLinea, nombrePrenda, resolverCodigo, stockDe, sumarLinea, totalPrendas } from './stock'
+import { fijarLinea, nombrePrenda, resolverCodigo, stockDe, sumarLinea, totalPrendas } from './stock'
 import { textoError } from './util'
 import s from './inventario.module.css'
 
@@ -69,11 +70,10 @@ export function NuevoTrasladoForm(props: {
     if (total <= 0) faltan.push('Agrega prendas.')
     if (!quien.trim()) faltan.push('Escribe quién envía.')
     if (faltan.length) { setError(faltan.join('\n')); return }
-    try {
-      const errs = validarTraslado({ ...borrador(), codigo: `${caja.prefijo}-T000`, consecutivo: 1 }, datos.maestros, stock)
-        .filter((e) => !e.campo.startsWith('aviso:'))
-      if (errs.length) { setError(errs.map((e) => e.mensaje).join('\n')); return }
-    } catch { /* validación del dominio aún pendiente: la hace el Repo al guardar */ }
+    // Código provisional solo para validar; el de verdad se saca al guardar.
+    const prov = siguienteCodigoTraslado(caja, contadorCaja(caja.prefijo, 'traslados').actual, 0)
+    const errs = validarTraslado({ ...borrador(), ...prov }, datos.maestros, stock).filter((e) => !esAviso(e))
+    if (errs.length) { setError(errs.map((e) => e.mensaje).join('\n')); return }
     setConfirmar(true)
   }
 
@@ -84,7 +84,7 @@ export function NuevoTrasladoForm(props: {
       const cont = contadorCaja(caja.prefijo, 'traslados')
       let ultimo = 0
       try { ultimo = (await datos.repo.ultimosConsecutivos(caja.prefijo)).traslados } catch { /* sin señal: vale el contador del celular */ }
-      const { consecutivo, codigo } = codigoTraslado(caja.prefijo, cont.actual, ultimo)
+      const { consecutivo, codigo } = siguienteCodigoTraslado(caja, cont.actual, ultimo)
       const t = await datos.repo.crearTraslado({ ...borrador(), codigo, consecutivo })
       cont.usar(t.consecutivo)
       if (quien.trim() !== usuario) setUsuario(quien.trim())

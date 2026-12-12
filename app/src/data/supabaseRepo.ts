@@ -1,21 +1,28 @@
 import { createClient, type PostgrestError, type SupabaseClient } from '@supabase/supabase-js'
 import type {
-  Categoria, CodigoBarras, ConsumoRollo, DestinoCalidad, ErrorValidacion, IngresoBodega, InspeccionCalidad, Insumo,
-  Maestros, MotivoRechazo, MovimientoMaterial, NuevaInspeccion, NuevaOrdenCorte, NuevaRemision, NuevoIngreso,
-  NuevoMovimientoMaterial, NuevoRollo, OrdenCorte, Proceso, Referencia, Remision, RolloTela, Sku, Tela, Tercero,
-  TipoTercero, Tono,
+  AbonoCartera, Caja, Categoria, CierreCaja, Cliente, CodigoBarras, ConsumoRollo, ConteoFisico, DestinoCalidad,
+  ErrorValidacion, EstadoSync, IngresoBodega, InspeccionCalidad, Insumo, LineaSku, Maestros, MotivoRechazo,
+  MovimientoCaja, MovimientoMaterial, MovimientoProducto, NuevaInspeccion, NuevaOrdenCorte, NuevaRemision, NuevaVenta,
+  NuevoAbono, NuevoCierreCaja, NuevoConteo, NuevoIngreso, NuevoMovimientoCaja, NuevoMovimientoMaterial, NuevoRollo,
+  NuevoTraslado, OrdenCorte, Proceso, Referencia, Remision, RolloTela, Sku, Tela, Tercero, TipoTercero, Tono, Traslado,
+  Venta,
 } from '../domain/types'
 import { DIAS_ARREGLO } from '../domain/types'
+import { validarCaja, validarCierre, validarMovimientoCaja } from '../domain/caja'
+import { normalizarTelefono, saldosCartera, validarAbono, validarCliente } from '../domain/cartera'
 import { validarPrefijo } from '../domain/consecutivo'
 import { insumosDeOrden } from '../domain/ficha'
+import { validarRecepcion, validarTraslado } from '../domain/inventario'
 import { validarMovimientoMaterial } from '../domain/materiales'
 import {
   puedeReasignarSatelite, validarIngreso, validarInspeccion, validarOrdenCorte, validarRemision,
 } from '../domain/validaciones'
+import { validarVenta } from '../domain/ventas'
+import { ErrorSinSenal, esErrorDeRed } from './offline'
 import { RepoError, type Repo } from './repo'
 
 /**
- * Capa de datos en la nube (Supabase). Esquema en supabase/migrations (0001…0005).
+ * Capa de datos en la nube (Supabase). Esquema en supabase/migrations (0001…0006).
  * - Las filas de la base van en snake_case; la app usa camelCase (types.ts). Los campos jsonb
  *   (curva, trazo, lineas, tarifas, ficha…) se guardan tal cual, ya en camelCase.
  * - Toda escritura valida primero con src/domain y lanza RepoError.
@@ -26,6 +33,10 @@ import { RepoError, type Repo } from './repo'
  *   arreglo por cada destino ARREGLO (v3).
  * - Tarifas y COSTOS solo los ve el admin: las columnas de costo no se pueden leer directo; el admin las lee por
  *   las vistas terceros_tarifas y costos (para los demás salen vacías y los costos llegan sin definir).
+ * - Punto de venta (v4, 0006): los documentos de la caja llegan con id UUID del celular y se guardan con funciones
+ *   idempotentes (el mismo id devuelve el que ya estaba). registrar_venta revisa pagos = total y el cupo de crédito
+ *   bloqueando al cliente; recibir_traslado rechaza la doble recepción. Esta clase NO tiene cola: la cola sin
+ *   internet es RepoConCola (data/offline.ts), que envuelve a esta. Un error de red sale como ErrorSinSenal.
  * - Sin sesión iniciada no se ve nada (seguridad por rol): use iniciarSesion().
  */
 
@@ -37,6 +48,8 @@ const TABLAS = [
   'ordenes_corte', 'remisiones', 'inspecciones_calidad', 'ingresos_bodega',
   'terceros', 'referencias', 'tonos', 'telas', 'insumos',
   'rollos_tela', 'movimientos_material', 'codigos_barras',
+  'cajas', 'clientes', 'ventas', 'abonos', 'movimientos_caja', 'cierres_caja', 'traslados', 'conteos',
+  'movimientos_producto',
 ] as const
 
 // Columnas que puede leer cualquier usuario (los costos van aparte, solo admin).
@@ -94,13 +107,14 @@ function aReferencia(f: Fila): Referencia {
     ficha: listaOpc<NonNullable<Referencia['ficha']>[number]>(f.ficha),
     precioMayor: num(f.precio_mayor) ?? 0,
     precioDetal: num(f.precio_detal) ?? 0,
+    precioSegunda: num(f.precio_segunda),
     activo: Boolean(f.activo),
   })
 }
 const deReferencia = (r: Referencia): Fila => ({
   cod: r.cod, nombre: r.nombre, categoria: r.categoria, tallas: r.tallas, consumo_tela_m: nulo(r.consumoTelaM),
   ancho_consumo_m: nulo(r.anchoConsumoM), tela_ids: r.telaIds ?? [], ficha: r.ficha ?? [],
-  precio_mayor: r.precioMayor, precio_detal: r.precioDetal, activo: r.activo,
+  precio_mayor: r.precioMayor, precio_detal: r.precioDetal, precio_segunda: nulo(r.precioSegunda), activo: r.activo,
 })
 
 function aTono(f: Fila, costo?: number): Tono {
@@ -309,10 +323,163 @@ function aMovimiento(f: Fila, costo?: number): MovimientoMaterial {
 
 const aCodigo = (f: Fila): CodigoBarras => ({ sku: String(f.sku), codigo: String(f.codigo), creadoEn: String(f.creado_en) })
 
+// ---------- Punto de venta (v4) ----------
+
+const aCaja = (f: Fila): Caja => ({
+  prefijo: String(f.prefijo), bodega: String(f.bodega), nombre: String(f.nombre), activo: Boolean(f.activo),
+})
+
+function aCliente(f: Fila): Cliente {
+  return limpio({
+    id: String(f.id),
+    nombre: String(f.nombre),
+    telefono: str(f.telefono),
+    tipo: (f.tipo === 'MAYORISTA' ? 'MAYORISTA' : 'DETAL') as Cliente['tipo'],
+    documento: str(f.documento),
+    ciudad: str(f.ciudad),
+    credito: f.credito_cupo === null || f.credito_cupo === undefined
+      ? undefined
+      : { cupo: Number(f.credito_cupo), plazoDias: Number(f.credito_plazo_dias) },
+    activo: Boolean(f.activo),
+    notas: str(f.notas),
+    creadoEn: String(f.creado_en),
+  })
+}
+
+function aVenta(f: Fila): Venta {
+  return limpio({
+    id: String(f.id),
+    codigo: String(f.codigo),
+    cajaPrefijo: String(f.caja_prefijo),
+    consecutivo: Number(f.consecutivo),
+    bodega: String(f.bodega),
+    fecha: String(f.fecha),
+    clienteId: str(f.cliente_id),
+    tipoPrecio: (f.tipo_precio === 'MAYOR' ? 'MAYOR' : 'DETAL') as Venta['tipoPrecio'],
+    mayorManual: f.mayor_manual === true ? true : undefined,
+    lineas: obj<Venta['lineas']>(f.lineas, []),
+    pagos: obj<Venta['pagos']>(f.pagos, []),
+    total: Number(f.total),
+    efectivoRecibido: num(f.efectivo_recibido),
+    ventaOrigenId: str(f.venta_origen_id),
+    anulada: f.anulada ? (f.anulada as Venta['anulada']) : undefined,
+    observaciones: str(f.observaciones),
+    vendedor: String(f.vendedor ?? ''),
+    creadoEn: String(f.creado_en),
+    sincronizadoEn: str(f.sincronizado_en),
+  })
+}
+
+function aAbono(f: Fila): AbonoCartera {
+  return limpio({
+    id: String(f.id),
+    clienteId: String(f.cliente_id),
+    fecha: String(f.fecha),
+    valor: Number(f.valor),
+    medio: f.medio as AbonoCartera['medio'],
+    referencia: str(f.referencia),
+    cajaPrefijo: str(f.caja_prefijo),
+    observaciones: str(f.observaciones),
+    registradoPor: String(f.registrado_por ?? ''),
+    creadoEn: String(f.creado_en),
+    sincronizadoEn: str(f.sincronizado_en),
+  })
+}
+
+function aMovCaja(f: Fila): MovimientoCaja {
+  return limpio({
+    id: String(f.id),
+    cajaPrefijo: String(f.caja_prefijo),
+    fecha: String(f.fecha),
+    tipo: f.tipo as MovimientoCaja['tipo'],
+    valor: Number(f.valor),
+    concepto: String(f.concepto ?? ''),
+    registradoPor: String(f.registrado_por ?? ''),
+    creadoEn: String(f.creado_en),
+    sincronizadoEn: str(f.sincronizado_en),
+  })
+}
+
+function aCierre(f: Fila): CierreCaja {
+  return limpio({
+    id: String(f.id),
+    cajaPrefijo: String(f.caja_prefijo),
+    fecha: String(f.fecha),
+    resumen: obj<CierreCaja['resumen']>(f.resumen, {} as CierreCaja['resumen']),
+    efectivoContado: Number(f.efectivo_contado),
+    diferencia: Number(f.diferencia),
+    observaciones: str(f.observaciones),
+    cerradoPor: String(f.cerrado_por ?? ''),
+    creadoEn: String(f.creado_en),
+    sincronizadoEn: str(f.sincronizado_en),
+  })
+}
+
+function aTraslado(f: Fila): Traslado {
+  return limpio({
+    id: String(f.id),
+    codigo: String(f.codigo),
+    cajaPrefijo: String(f.caja_prefijo),
+    consecutivo: Number(f.consecutivo),
+    fecha: String(f.fecha),
+    origen: String(f.origen),
+    destino: String(f.destino),
+    lineas: obj<LineaSku[]>(f.lineas, []),
+    estado: (f.estado === 'RECIBIDO' ? 'RECIBIDO' : 'EN_CAMINO') as Traslado['estado'],
+    recibido: Array.isArray(f.recibido) ? (f.recibido as LineaSku[]) : undefined,
+    enviadoPor: String(f.enviado_por ?? ''),
+    recibidoPor: str(f.recibido_por),
+    recibidoEn: str(f.recibido_en),
+    observaciones: str(f.observaciones),
+    creadoEn: String(f.creado_en),
+    sincronizadoEn: str(f.sincronizado_en),
+  })
+}
+
+function aConteo(f: Fila): ConteoFisico {
+  return limpio({
+    id: String(f.id),
+    bodega: String(f.bodega),
+    fecha: String(f.fecha),
+    referencias: listaOpc<string>(f.referencias),
+    inicial: f.inicial === true ? true : undefined,
+    lineas: obj<ConteoFisico['lineas']>(f.lineas, []),
+    registradoPor: String(f.registrado_por ?? ''),
+    creadoEn: String(f.creado_en),
+    sincronizadoEn: str(f.sincronizado_en),
+  })
+}
+
+function aMovProducto(f: Fila): MovimientoProducto {
+  return limpio({
+    id: String(f.id),
+    fecha: String(f.fecha),
+    tipo: f.tipo as MovimientoProducto['tipo'],
+    bodega: String(f.bodega),
+    sku: String(f.sku),
+    referenciaCod: String(f.referencia_cod),
+    talla: String(f.talla),
+    tono: String(f.tono ?? ''),
+    calidad: (f.calidad === 'SEGUNDA' ? 'SEGUNDA' : 'PRIMERA') as MovimientoProducto['calidad'],
+    cantidad: Number(f.cantidad),
+    trasladoId: str(f.traslado_id),
+    conteoId: str(f.conteo_id),
+    registradoPor: String(f.registrado_por ?? ''),
+    creadoEn: String(f.creado_en),
+  })
+}
+
+const ES_UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i
+/** Los avisos del dominio (campo 'aviso…', p. ej. stock insuficiente) no bloquean. */
+const bloquean = (errores: Errores): Errores => errores.filter((e) => !e.campo.startsWith('aviso'))
+const enLineaNavegador = (): boolean => typeof navigator === 'undefined' || navigator.onLine !== false
+
 /** Convierte un error de Supabase/Postgres en RepoError con mensaje entendible. */
 function errorRepo(e: PostgrestError | Error | null | undefined, campo = 'general'): RepoError {
   const pe = e as Partial<PostgrestError> | null | undefined
   const msg = pe?.message ?? 'Error desconocido'
+  // Sin señal: fetch falló antes de llegar a la base (PostgREST lo devuelve sin código).
+  if (!pe?.code && esErrorDeRed(e)) return new ErrorSinSenal()
   switch (pe?.code) {
     case 'P0001': // RAISE EXCEPTION de nuestras funciones: mensaje en español y campo en el "hint"
       return new RepoError([{ campo: pe.hint || campo, mensaje: msg }])
@@ -389,8 +556,12 @@ export class SupabaseRepo implements Repo {
   }
 
   private async exigirSesion(): Promise<void> {
-    const { data } = await this.cliente.auth.getSession()
-    if (!data.session) throw new RepoError([{ campo: 'usuario', mensaje: 'Inicie sesión para ver y guardar datos.' }])
+    const { data, error } = await this.cliente.auth.getSession()
+    if (!data.session) {
+      // Sin señal el token vencido no se puede renovar: eso no es "no ha iniciado sesión".
+      if ((error && esErrorDeRed(error)) || !enLineaNavegador()) throw new ErrorSinSenal()
+      throw new RepoError([{ campo: 'usuario', mensaje: 'Inicie sesión para ver y guardar datos.' }])
+    }
   }
 
   /** Costos (solo admin; para los demás el mapa sale vacío). Clave: id de la fila. */
@@ -404,7 +575,7 @@ export class SupabaseRepo implements Repo {
 
   async getMaestros(): Promise<Maestros> {
     await this.exigirSesion()
-    const [ter, tar, ref, ton, tel, ins, costos] = await Promise.all([
+    const [ter, tar, ref, ton, tel, ins, costos, caj] = await Promise.all([
       this.cliente.from('terceros').select(COLS_TERCERO).order('tipo').order('nombre'),
       this.cliente.from('terceros_tarifas').select('id,tarifas'),
       this.cliente.from('referencias').select('*').order('cod'),
@@ -412,8 +583,9 @@ export class SupabaseRepo implements Repo {
       this.cliente.from('telas').select(COLS_TELA).order('nombre'),
       this.cliente.from('insumos').select(COLS_INSUMO).order('id'),
       this.cliente.from('costos').select('tabla,id,costo').in('tabla', ['TELA', 'TONO', 'INSUMO']),
+      this.cliente.from('cajas').select('prefijo,bodega,nombre,activo').order('prefijo'),
     ])
-    for (const r of [ter, tar, ref, ton, tel, ins, costos]) if (r.error) throw errorRepo(r.error)
+    for (const r of [ter, tar, ref, ton, tel, ins, costos, caj]) if (r.error) throw errorRepo(r.error)
     const tarifas = new Map<string, Tercero['tarifas']>()
     for (const f of (tar.data ?? []) as Fila[]) tarifas.set(String(f.id), obj<Tercero['tarifas']>(f.tarifas, {}))
     const costo = new Map<string, number>()
@@ -424,6 +596,7 @@ export class SupabaseRepo implements Repo {
       tonos: ((ton.data ?? []) as unknown as Fila[]).map((f) => aTono(f, costo.get(`TONO:${f.cod}`))),
       telas: ((tel.data ?? []) as unknown as Fila[]).map((f) => aTela(f, costo.get(`TELA:${f.id}`))),
       insumos: ((ins.data ?? []) as unknown as Fila[]).map((f) => aInsumo(f, costo.get(`INSUMO:${f.id}`))),
+      cajas: ((caj.data ?? []) as Fila[]).map(aCaja),
     }
   }
 
@@ -834,6 +1007,253 @@ export class SupabaseRepo implements Repo {
     const { data, error } = await this.cliente.rpc('asignar_codigos_barras', { p_skus: lista })
     if (error) throw errorRepo(error, 'skus')
     return ((data ?? []) as Fila[]).map(aCodigo)
+  }
+
+  // ---------- Punto de venta (v4) ----------
+
+  /** Documento por id (null si no existe o el id no es un UUID). Para no revalidar un reintento de la cola. */
+  private async porId<T>(tabla: string, id: string, a: (f: Fila) => T): Promise<T | null> {
+    if (!ES_UUID.test(id ?? '')) return null
+    await this.exigirSesion()
+    const { data, error } = await this.cliente.from(tabla).select('*').eq('id', id).maybeSingle()
+    if (error) throw errorRepo(error)
+    return data ? a(data as Fila) : null
+  }
+
+  async guardarCaja(c: Caja): Promise<Caja> {
+    const caja = { ...c, prefijo: (c.prefijo ?? '').trim().toUpperCase(), nombre: (c.nombre ?? '').trim() }
+    const maestros = await this.getMaestros()
+    exigir(validarCaja(caja, (maestros.cajas ?? []).filter((x) => x.prefijo !== caja.prefijo)))
+    const { data, error } = await this.cliente.rpc('guardar_caja', { p: caja })
+    if (error) throw errorRepo(error)
+    return aCaja(data as Fila)
+  }
+
+  async listarClientes(): Promise<Cliente[]> {
+    await this.exigirSesion()
+    const filas = await todas((a, b) => this.cliente.from('clientes').select('*').order('nombre').order('id').range(a, b))
+    return filas.map(aCliente)
+  }
+
+  /** Solo un administrador pone o cambia `credito` (lo revisa guardar_cliente en la base). */
+  async guardarCliente(c: Cliente): Promise<Cliente> {
+    const telefono = c.telefono?.trim() ? (normalizarTelefono(c.telefono) ?? c.telefono.trim()) : undefined
+    const cliente: Cliente = limpio({
+      ...c, id: c.id || crypto.randomUUID(), nombre: (c.nombre ?? '').trim(), telefono, creadoEn: c.creadoEn || new Date().toISOString(),
+    })
+    const otros = (await this.listarClientes()).filter((x) => x.id !== cliente.id)
+    exigir(bloquean(validarCliente(cliente, otros)))
+    const { data, error } = await this.cliente.rpc('guardar_cliente', { p: cliente })
+    if (error) throw errorRepo(error)
+    return aCliente(data as Fila)
+  }
+
+  async registrarVenta(v: NuevaVenta): Promise<Venta> {
+    const ya = await this.porId('ventas', v.id, aVenta)
+    if (ya) return ya // reintento de la cola: ya estaba guardada
+    const maestros = await this.getMaestros()
+    let cliente: Cliente | undefined
+    let saldo
+    if (v.clienteId) {
+      cliente = (await this.porId('clientes', v.clienteId, aCliente)) ?? undefined
+      if (cliente && (cliente.credito || v.pagos.some((p) => p.medio === 'CREDITO'))) {
+        const [ventas, abonos] = await Promise.all([
+          this.listarVentas({ clienteId: cliente.id }), this.listarAbonos({ clienteId: cliente.id }),
+        ])
+        saldo = saldosCartera([cliente], ventas, abonos, v.fecha).find((s) => s.clienteId === cliente!.id)
+      }
+    }
+    exigir(bloquean(validarVenta(v, maestros, cliente, saldo)))
+    const { data, error } = await this.cliente.rpc('registrar_venta', { p: v })
+    if (error) throw errorRepo(error)
+    return aVenta(data as Fila)
+  }
+
+  async anularVenta(id: string, motivo: string, por: string): Promise<Venta> {
+    if (!motivo?.trim()) throw new RepoError([{ campo: 'motivo', mensaje: 'Escriba el motivo de la anulación.' }])
+    if (!por?.trim()) throw new RepoError([{ campo: 'por', mensaje: 'Escriba quién anula la venta.' }])
+    if (!ES_UUID.test(id ?? '')) throw new RepoError([{ campo: 'id', mensaje: 'La venta no existe.' }])
+    await this.exigirSesion()
+    const { data, error } = await this.cliente.rpc('anular_venta', { p_id: id, p_motivo: motivo.trim(), p_por: por.trim() })
+    if (error) throw errorRepo(error, 'id')
+    return aVenta(data as Fila)
+  }
+
+  async listarVentas(
+    filtro: { desde?: string; hasta?: string; bodega?: string; cajaPrefijo?: string; clienteId?: string } = {},
+  ): Promise<Venta[]> {
+    await this.exigirSesion()
+    const filas = await todas((a, b) => {
+      let q = this.cliente.from('ventas').select('*')
+      if (filtro.desde) q = q.gte('fecha', filtro.desde)
+      if (filtro.hasta) q = q.lte('fecha', filtro.hasta)
+      if (filtro.bodega) q = q.eq('bodega', filtro.bodega)
+      if (filtro.cajaPrefijo) q = q.eq('caja_prefijo', filtro.cajaPrefijo)
+      if (filtro.clienteId) q = q.eq('cliente_id', filtro.clienteId)
+      return q.order('fecha', { ascending: true }).order('creado_en', { ascending: true }).order('id').range(a, b)
+    })
+    return filas.map(aVenta)
+  }
+
+  async registrarAbono(a: NuevoAbono): Promise<AbonoCartera> {
+    const ya = await this.porId('abonos', a.id, aAbono)
+    if (ya) return ya
+    const clientes = await this.listarClientes()
+    // Sin saldo: abonar de más deja saldo a favor (la pantalla avisa); aquí solo se valida el documento.
+    exigir(bloquean(validarAbono(a, clientes)))
+    const { data, error } = await this.cliente.rpc('registrar_abono', { p: a })
+    if (error) throw errorRepo(error)
+    return aAbono(data as Fila)
+  }
+
+  async listarAbonos(filtro: { clienteId?: string } = {}): Promise<AbonoCartera[]> {
+    await this.exigirSesion()
+    const filas = await todas((a, b) => {
+      let q = this.cliente.from('abonos').select('*')
+      if (filtro.clienteId) q = q.eq('cliente_id', filtro.clienteId)
+      return q.order('fecha', { ascending: true }).order('creado_en', { ascending: true }).order('id').range(a, b)
+    })
+    return filas.map(aAbono)
+  }
+
+  async registrarMovimientoCaja(m: NuevoMovimientoCaja): Promise<MovimientoCaja> {
+    const ya = await this.porId('movimientos_caja', m.id, aMovCaja)
+    if (ya) return ya
+    const [maestros, existentes] = await Promise.all([
+      this.getMaestros(), this.listarMovimientosCaja({ cajaPrefijo: m.cajaPrefijo, desde: m.fecha, hasta: m.fecha }),
+    ])
+    exigir(bloquean(validarMovimientoCaja(m, maestros.cajas ?? [], existentes)))
+    const { data, error } = await this.cliente.rpc('registrar_movimiento_caja', { p: m })
+    if (error) throw errorRepo(error)
+    return aMovCaja(data as Fila)
+  }
+
+  async listarMovimientosCaja(filtro: { cajaPrefijo?: string; desde?: string; hasta?: string } = {}): Promise<MovimientoCaja[]> {
+    await this.exigirSesion()
+    const filas = await todas((a, b) => {
+      let q = this.cliente.from('movimientos_caja').select('*')
+      if (filtro.cajaPrefijo) q = q.eq('caja_prefijo', filtro.cajaPrefijo)
+      if (filtro.desde) q = q.gte('fecha', filtro.desde)
+      if (filtro.hasta) q = q.lte('fecha', filtro.hasta)
+      return q.order('fecha', { ascending: true }).order('creado_en', { ascending: true }).order('id').range(a, b)
+    })
+    return filas.map(aMovCaja)
+  }
+
+  async registrarCierreCaja(c: NuevoCierreCaja): Promise<CierreCaja> {
+    const ya = await this.porId('cierres_caja', c.id, aCierre)
+    if (ya) return ya
+    const [maestros, existentes] = await Promise.all([
+      this.getMaestros(), this.listarCierresCaja({ cajaPrefijo: c.cajaPrefijo, desde: c.fecha, hasta: c.fecha }),
+    ])
+    exigir(bloquean(validarCierre(c, maestros.cajas ?? [], existentes)))
+    const { data, error } = await this.cliente.rpc('registrar_cierre_caja', { p: c })
+    if (error) throw errorRepo(error)
+    return aCierre(data as Fila)
+  }
+
+  async listarCierresCaja(filtro: { cajaPrefijo?: string; desde?: string; hasta?: string } = {}): Promise<CierreCaja[]> {
+    await this.exigirSesion()
+    const filas = await todas((a, b) => {
+      let q = this.cliente.from('cierres_caja').select('*')
+      if (filtro.cajaPrefijo) q = q.eq('caja_prefijo', filtro.cajaPrefijo)
+      if (filtro.desde) q = q.gte('fecha', filtro.desde)
+      if (filtro.hasta) q = q.lte('fecha', filtro.hasta)
+      return q.order('fecha', { ascending: true }).order('caja_prefijo').order('id').range(a, b)
+    })
+    return filas.map(aCierre)
+  }
+
+  /** La base crea en la misma operación un TRASLADO_SALIDA (−) por línea en el origen. */
+  async crearTraslado(t: NuevoTraslado): Promise<Traslado> {
+    const ya = await this.porId('traslados', t.id, aTraslado)
+    if (ya) return ya
+    const maestros = await this.getMaestros()
+    // El stock insuficiente en el origen es solo aviso: no hace falta calcularlo aquí.
+    exigir(bloquean(validarTraslado(t, maestros, [])))
+    const { data, error } = await this.cliente.rpc('crear_traslado', { p: t })
+    if (error) throw errorRepo(error)
+    return aTraslado(data as Fila)
+  }
+
+  /** Recibir dos veces se rechaza; el MISMO recibo repetido por la cola devuelve el traslado sin duplicar entradas. */
+  async recibirTraslado(id: string, recibido: LineaSku[], por: string): Promise<Traslado> {
+    const t = await this.porId('traslados', id, aTraslado)
+    if (!t) throw new RepoError([{ campo: 'id', mensaje: 'El traslado no existe.' }])
+    if (!por?.trim()) throw new RepoError([{ campo: 'por', mensaje: 'Escriba quién recibe.' }])
+    if (t.estado === 'EN_CAMINO') exigir(bloquean(validarRecepcion(t, recibido)))
+    const { data, error } = await this.cliente.rpc('recibir_traslado', { p_id: id, p_recibido: recibido, p_por: por.trim() })
+    if (error) throw errorRepo(error, 'recibido')
+    return aTraslado(data as Fila)
+  }
+
+  async listarTraslados(filtro: { bodega?: string; estado?: Traslado['estado'] } = {}): Promise<Traslado[]> {
+    await this.exigirSesion()
+    const filas = await todas((a, b) => {
+      let q = this.cliente.from('traslados').select('*')
+      if (filtro.bodega) q = q.or(`origen.eq.${filtro.bodega},destino.eq.${filtro.bodega}`)
+      if (filtro.estado) q = q.eq('estado', filtro.estado)
+      return q.order('fecha', { ascending: true }).order('creado_en', { ascending: true }).order('id').range(a, b)
+    })
+    return filas.map(aTraslado)
+  }
+
+  /** La base crea un movimiento por línea con diferencia: INVENTARIO_INICIAL si `inicial`, si no AJUSTE. */
+  async registrarConteo(c: NuevoConteo): Promise<ConteoFisico> {
+    const ya = await this.porId('conteos', c.id, aConteo)
+    if (ya) return ya
+    const errores: Errores = []
+    if (!c.bodega?.trim()) errores.push({ campo: 'bodega', mensaje: 'Elija el sitio que se contó.' })
+    if (!esFecha(c.fecha)) errores.push({ campo: 'fecha', mensaje: 'La fecha del conteo no es válida.' })
+    if (!c.registradoPor?.trim()) errores.push({ campo: 'registradoPor', mensaje: 'Escriba quién contó.' })
+    if (!c.lineas?.length) errores.push({ campo: 'lineas', mensaje: 'El conteo no tiene prendas.' })
+    c.lineas?.forEach((l, i) => {
+      if (!Number.isInteger(l.contado) || l.contado < 0 || !Number.isInteger(l.sistema)) {
+        errores.push({ campo: `lineas[${i}]`, mensaje: `${l.sku}: lo contado va en números enteros, 0 o más.` })
+      }
+    })
+    exigir(errores)
+    const { data, error } = await this.cliente.rpc('registrar_conteo', { p: c })
+    if (error) throw errorRepo(error)
+    return aConteo(data as Fila)
+  }
+
+  async listarConteos(filtro: { bodega?: string } = {}): Promise<ConteoFisico[]> {
+    await this.exigirSesion()
+    const filas = await todas((a, b) => {
+      let q = this.cliente.from('conteos').select('*')
+      if (filtro.bodega) q = q.eq('bodega', filtro.bodega)
+      return q.order('fecha', { ascending: true }).order('creado_en', { ascending: true }).order('id').range(a, b)
+    })
+    return filas.map(aConteo)
+  }
+
+  async listarMovimientosProducto(filtro: { bodega?: string; sku?: Sku } = {}): Promise<MovimientoProducto[]> {
+    await this.exigirSesion()
+    const filas = await todas((a, b) => {
+      let q = this.cliente.from('movimientos_producto').select('*')
+      if (filtro.bodega) q = q.eq('bodega', filtro.bodega)
+      if (filtro.sku) q = q.eq('sku', filtro.sku.trim().toUpperCase())
+      return q.order('creado_en', { ascending: true }).order('id').range(a, b)
+    })
+    return filas.map(aMovProducto)
+  }
+
+  async ultimosConsecutivos(cajaPrefijo: string): Promise<{ ventas: number; traslados: number }> {
+    await this.exigirSesion()
+    const { data, error } = await this.cliente.rpc('ultimos_consecutivos', { p_caja: cajaPrefijo.trim().toUpperCase() })
+    if (error) throw errorRepo(error)
+    const d = (data ?? {}) as { ventas?: number; traslados?: number }
+    return { ventas: Number(d.ventas ?? 0), traslados: Number(d.traslados ?? 0) }
+  }
+
+  /** Esta clase no tiene cola (la tiene RepoConCola, que la envuelve). */
+  estadoSync(): EstadoSync {
+    return { enLinea: enLineaNavegador(), pendientes: 0 }
+  }
+
+  async sincronizar(): Promise<EstadoSync> {
+    return this.estadoSync()
   }
 
   // ---------- Tiempo real ----------

@@ -151,7 +151,7 @@ function DetalleTraslado({ datos, t, sitio, onRecibir }: { datos: Datos; t: Tras
           <tbody>
             {(filas ?? t.lineas.map((l) => ({ ...l, enviado: l.cantidad, llego: l.cantidad, estado: 'COMPLETO' as const }))).map((f) => (
               <tr key={f.sku} className={filas && f.estado !== 'COMPLETO' ? s.rojoFila : ''}>
-                <td><b>{nombrePrenda(f, datos.maestros)}</b><div className={`codigo ${s.peq}`}>{f.sku}</div></td>
+                <td className="envuelve"><b>{nombrePrenda(f, datos.maestros)}</b><div className={`codigo ${s.peq}`}>{f.sku}</div></td>
                 <td className="n">{num(f.enviado)}</td>
                 {filas && <td className="n"><b>{num(f.llego)}</b></td>}
               </tr>

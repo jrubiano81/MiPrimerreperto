@@ -2,10 +2,7 @@
 import { RepoError } from '../../data/repo'
 import { stockProducto } from '../../domain/inventario'
 import { saldosCartera } from '../../domain/cartera'
-import type {
-  AbonoCartera, CodigoBarras, IngresoBodega, Maestros, MovimientoProducto, OrdenCorte, SaldoCliente, Sku,
-  StockProducto, Venta,
-} from '../../domain/types'
+import type { AbonoCartera, CodigoBarras, SaldoCliente, Sku, Venta } from '../../domain/types'
 import type { Datos } from '../hooks'
 
 /** Texto de error legible (RepoError trae la lista de errores de validación). */
@@ -60,18 +57,9 @@ export function prendas(v: Pick<Venta, 'lineas'>): { lleva: number; devuelve: nu
 /** 1 prenda / 5 prendas */
 export const nPrendas = (n: number) => `${n} ${Math.abs(n) === 1 ? 'prenda' : 'prendas'}`
 
-type StockConVentas = (
-  ingresos: IngresoBodega[], ordenes: OrdenCorte[], maestros: Maestros, codigos: CodigoBarras[],
-  ventas?: Venta[], movimientos?: MovimientoProducto[],
-) => StockProducto[]
-
-/**
- * Stock por SKU en un sitio: ingresos + conteos/traslados − ventas + devoluciones que reingresan.
- * (domain/inventario.stockProducto recibe ventas y movimientos al final, ver su contrato v4.)
- */
+/** Stock por SKU en un sitio: ingresos + conteos/traslados − ventas + devoluciones que reingresan. */
 export function stockSitio(datos: Pick<Datos, 'ingresos' | 'ordenes' | 'maestros' | 'codigos' | 'ventas' | 'movProducto'>, bodega: string): Map<Sku, number> {
-  const fn = stockProducto as unknown as StockConVentas
-  const filas = fn(datos.ingresos, datos.ordenes, datos.maestros, datos.codigos, datos.ventas, datos.movProducto)
+  const filas = stockProducto(datos.ingresos, datos.ordenes, datos.maestros, datos.codigos, datos.ventas, datos.movProducto)
   const m = new Map<Sku, number>()
   for (const f of filas) if (f.bodega === bodega) m.set(f.sku, (m.get(f.sku) ?? 0) + f.cantidad)
   return m
