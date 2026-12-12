@@ -180,7 +180,8 @@ export function TabProducto({ datos, stock }: { datos: Datos; stock: StockProduc
 
 function KardexSku({ datos, sku, bodega }: { datos: Datos; sku: string; bodega: string }) {
   const filas = kardexSku(sku, datos, bodega)
-  let saldo = 0
+  const saldos = filas.reduce<number[]>((a, f) => [...a, (a.at(-1) ?? 0) + f.cantidad], [])
+  const saldo = saldos.at(-1) ?? 0
   if (filas.length === 0) return <p className="muted" style={{ margin: 0 }}>Sin movimientos de {sku} en {nombreBodega(bodega)}.</p>
   return (
     <div>
@@ -191,14 +192,13 @@ function KardexSku({ datos, sku, bodega }: { datos: Datos; sku: string; bodega: 
         <thead><tr><th>Fecha</th><th>Movimiento</th><th>Documento</th><th className="n">Cant.</th><th className="n">Saldo</th></tr></thead>
         <tbody>
           {filas.map((f, i) => {
-            saldo += f.cantidad
             return (
               <tr key={i}>
                 <td>{fecha(f.fecha)}</td>
                 <td className="envuelve">{f.concepto}</td>
                 <td>{f.documento}</td>
                 <td className={`n ${f.cantidad < 0 ? s.rojo : ''}`}>{f.cantidad > 0 ? '+' : ''}{num(f.cantidad)}</td>
-                <td className="n"><b>{num(saldo)}</b></td>
+                <td className="n"><b>{num(saldos[i])}</b></td>
               </tr>
             )
           })}

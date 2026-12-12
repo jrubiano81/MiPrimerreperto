@@ -56,11 +56,6 @@ export function CampoPlata(props: {
   autoFocus?: boolean
   placeholder?: string
 }) {
-  const [texto, setTexto] = useState(props.valor ? num(props.valor) : '')
-  // Si el valor cambia desde afuera (botón de billete, "todo"), se refleja.
-  useEffect(() => {
-    if (plata(texto) !== props.valor) setTexto(props.valor ? num(props.valor) : '')
-  }, [props.valor])
   return (
     <label>
       {props.etiqueta}
@@ -68,12 +63,8 @@ export function CampoPlata(props: {
         type="text" inputMode="numeric" autoComplete="off" autoFocus={props.autoFocus}
         placeholder={props.placeholder ?? '$ 0'}
         style={props.grande ? { fontSize: 24, fontWeight: 800, minHeight: 56 } : undefined}
-        value={texto ? `$ ${texto}` : ''}
-        onChange={(e) => {
-          const v = plata(e.target.value)
-          setTexto(v ? num(v) : '')
-          props.onChange(v)
-        }}
+        value={props.valor ? `$ ${num(props.valor)}` : ''}
+        onChange={(e) => props.onChange(plata(e.target.value))}
       />
     </label>
   )

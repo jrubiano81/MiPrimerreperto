@@ -9,7 +9,7 @@ type DetectorCtor = new (opciones: { formats: string[] }) => Detector
 const detectorNativo = (): DetectorCtor | undefined =>
   (globalThis as unknown as { BarcodeDetector?: DetectorCtor }).BarcodeDetector
 
-export const hayCamara = () => !!detectorNativo() && !!navigator.mediaDevices?.getUserMedia
+const hayCamara = () => !!detectorNativo() && !!navigator.mediaDevices?.getUserMedia
 
 /**
  * Campo para escanear: sirve con lector Bluetooth/USB (escribe como teclado y manda Enter) o escribiendo a mano.
@@ -21,7 +21,7 @@ export function Escaner(props: { onCodigo: (codigo: string) => void; etiqueta?: 
   const [errCam, setErrCam] = useState('')
   const input = useRef<HTMLInputElement>(null)
   const onCodigo = useRef(props.onCodigo)
-  onCodigo.current = props.onCodigo
+  useEffect(() => { onCodigo.current = props.onCodigo })
 
   const mandar = () => {
     const t = texto.trim()
@@ -56,7 +56,7 @@ export function Escaner(props: { onCodigo: (codigo: string) => void; etiqueta?: 
 function Camara(props: { onCodigo: (c: string) => void; onError: (e: string) => void }) {
   const video = useRef<HTMLVideoElement>(null)
   const cb = useRef(props)
-  cb.current = props
+  useEffect(() => { cb.current = props })
   useEffect(() => {
     const Ctor = detectorNativo()
     if (!Ctor) return
