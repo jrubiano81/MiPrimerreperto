@@ -98,7 +98,7 @@ function DetalleCliente({ datos, cliente, saldo }: { datos: Datos; cliente: Clie
             <tbody>
               {compras.slice(0, 30).map((v) => (
                 <tr key={v.id} style={v.anulada ? { opacity: 0.5, textDecoration: 'line-through' } : undefined}>
-                  <td className="codigo">{v.codigo}</td>
+                  <td className="codigo" style={{ whiteSpace: 'nowrap' }}>{v.codigo}</td>
                   <td>{fechaLarga(v.fecha)}</td>
                   <td className="n">{prendas(v).lleva - prendas(v).devuelve}</td>
                   <td className="n">{money(v.total)}</td>
@@ -276,7 +276,7 @@ function DetalleCartera({ datos, cliente, saldo }: { datos: Datos; cliente: Clie
             <tbody>
               {saldo.pendientes.map((p) => (
                 <tr key={p.ventaId}>
-                  <td className="codigo">{p.codigo}</td>
+                  <td className="codigo" style={{ whiteSpace: 'nowrap' }}>{p.codigo}</td>
                   <td>{fechaLarga(p.fecha)}</td>
                   <td style={p.vence < hoy() ? { color: 'var(--bad)', fontWeight: 700 } : undefined}>{fechaLarga(p.vence)}</td>
                   <td className="n">{money(p.saldo)}</td>

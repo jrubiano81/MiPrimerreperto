@@ -22,6 +22,7 @@ main { padding: 16px; max-width: 1200px; margin: 0 auto }
 .btn.primary { background: var(--denim-2); border-color: var(--denim-2); color: #fff }
 .btn.danger { color: var(--bad) }
 label { display: flex; flex-direction: column; gap: 4px; font-size: 14px; color: var(--muted) }
+label input, label select, label textarea { color: var(--ink) }
 input, select, textarea { background: #fff; border: 1px solid var(--line); border-radius: 6px; padding: 10px; min-height: 44px }
 table { border-collapse: collapse; width: 100%; font-variant-numeric: tabular-nums }
 th, td { padding: 8px; border-bottom: 1px solid var(--line); text-align: left } th { font-size: 13px; color: var(--muted) }

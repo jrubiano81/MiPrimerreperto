@@ -62,7 +62,7 @@ export function CampoPlata(props: {
       <input
         type="text" inputMode="numeric" autoComplete="off" autoFocus={props.autoFocus}
         placeholder={props.placeholder ?? '$ 0'}
-        style={props.grande ? { fontSize: 24, fontWeight: 800, minHeight: 56 } : undefined}
+        style={props.grande ? { fontSize: 24, fontWeight: 800, minHeight: 56, color: 'var(--ink)' } : { color: 'var(--ink)' }}
         value={props.valor ? `$ ${num(props.valor)}` : ''}
         onChange={(e) => props.onChange(plata(e.target.value))}
       />

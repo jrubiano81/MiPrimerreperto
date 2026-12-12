@@ -28,7 +28,7 @@
 
 /* Escáner */
 .scan { display: flex; gap: 8px }
-.scan input { flex: 1; font-size: 18px; min-height: 52px }
+.scan input { flex: 1; min-width: 0; font-size: 18px; min-height: 52px }
 .video { width: 100%; max-height: 260px; object-fit: cover; border-radius: 10px; background: #000; margin-top: 8px }
 .flash { animation: flash .5s }
 @keyframes flash { from { background: var(--ok-soft) } to { background: var(--panel) } }
@@ -60,7 +60,7 @@
 .medio { min-height: 60px; font-size: 18px; font-weight: 700; border-radius: 10px; border: 2px solid var(--line); background: #fff; cursor: pointer }
 .medio[aria-pressed='true'] { border-color: var(--denim-2); background: #e8effa; color: var(--denim) }
 .medio:disabled { opacity: .45; cursor: not-allowed }
-.pago { border: 1px solid var(--line); border-radius: 10px; padding: 10px 12px; margin-bottom: 8px }
+.pago { border: 1px solid var(--line); border-radius: 10px; padding: 10px 12px; margin-bottom: 8px; background: #fff }
 .vueltas { background: var(--ok-soft); color: var(--ok); border-radius: 10px; padding: 12px; text-align: center }
 .falta { background: var(--bad-soft); color: var(--bad); border-radius: 10px; padding: 12px; text-align: center }
 .billetes { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 6px }
