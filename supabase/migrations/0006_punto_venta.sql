@@ -791,7 +791,7 @@ declare
   v_codigo  text;
   l         record;
 begin
-  perform public.exigir_rol(array['admin', 'bodega']);
+  perform public.exigir_rol(array['admin', 'bodega', 'vendedor']);
   v_id := public._a_uuid(p ->> 'id', 'id');
   select * into v_fila from public.traslados t where t.id = v_id;
   if found then return v_fila; end if;

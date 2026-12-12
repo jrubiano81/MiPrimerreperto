@@ -1,10 +1,12 @@
 -- =====================================================================================
--- ERP DF Jeans — Semilla con datos reales (docs/memoria-negocio.md) — contrato v2 (sin bases)
+-- ERP DF Jeans — Semilla con datos reales (docs/memoria-negocio.md) — contrato v4
 -- GENERADO por supabase/generar_seed.mjs desde app/src/data/seed.ts y app/src/data/codigosCatalogo.ts.
 -- No se edita a mano: cambie la semilla local y vuelva a generar.
 --
 -- Se corre DESPUÉS de las migraciones 0001–0004. Se puede correr varias veces: lo que ya existe no se toca
 -- (a las referencias sin ficha técnica y a las telas sin color se les completa lo que falte).
+-- Punto de venta (v4): las cajas y el precio de segunda se cargan solo si ya se corrió 0006 (si no, se saltan:
+-- vuelva a correr esta semilla después de 0006).
 -- Cargue los códigos de barras del catálogo ANTES del primer ingreso a bodega.
 -- =====================================================================================
 
@@ -93,6 +95,22 @@ on conflict (cod) do update set
   ficha = case when referencias.ficha = '[]'::jsonb then excluded.ficha else referencias.ficha end,
   tela_ids = case when referencias.tela_ids = '{}'::text[] then excluded.tela_ids else referencias.tela_ids end,
   ancho_consumo_m = coalesce(referencias.ancho_consumo_m, excluded.ancho_consumo_m);
+
+-- ---------- Punto de venta (v4, requiere 0006): precio de segunda y cajas (3) ----------
+do $semilla$
+begin
+  if exists (select 1 from information_schema.columns
+              where table_schema = 'public' and table_name = 'referencias' and column_name = 'precio_segunda') then
+    null; -- (la semilla no trae precios de segunda)
+  end if;
+  if to_regclass('public.cajas') is not null then
+    insert into public.cajas (prefijo, bodega, nombre, activo) values
+    ('M1', 'MADRUGON-1', 'Puesto 1', true),
+    ('M2', 'MADRUGON-2', 'Puesto 2', true),
+    ('BD', 'BODEGA', 'Bodega', true)
+    on conflict (prefijo) do nothing;
+  end if;
+end $semilla$;
 
 -- ---------- Códigos de barras del catálogo (1056). Los SKUs nuevos siguen desde el mayor + 1. ----------
 insert into public.codigos_barras (sku, codigo) values

@@ -40,7 +40,7 @@ ETIQUETAS para la TSC          → impresión directa (driver) o archivo TSPL (.
 | 2. Nube y usuarios | Base de datos Supabase, consecutivo atómico en SQL, roles (admin, corte, bodega, vendedor), despliegue web, copia de seguridad | Base de datos lista y probada; falta pantalla de ingreso con usuario y crear la cuenta en Supabase |
 | 1b. Referencias e inventario de materiales | Se quitan las bases. Ficha técnica por referencia; inventario de telas por rollo (ancho promedio) e insumos con kardex; insumos de cada orden calculados solos y descontados al entregar; eficiencia de corte; producto terminado por SKU y bodega; códigos de barras automáticos y etiquetas para la TSC | Listo para piloto (modo local); nube lista y probada en Postgres local |
 | 1c. Arreglos en calidad | Calidad con primera / segunda / arreglo / baja; remisión de arreglo automática al responsable; recibo de arreglo y re-inspección; cobro de bajas y faltantes a precio por mayor en la liquidación | Listo para piloto (modo local); nube probada en Postgres local |
-| 3. Punto de venta | Caja sin internet por celular (prefijo por caja), lector por cámara, precio por mayor desde 5 prendas o una curva, precio de segunda, pagos efectivo/Nequi/Daviplata/llave/crédito, recibo por WhatsApp, clientes y cartera con abonos, cambios y devoluciones, base/gastos/cierre de caja, traslados bodega ↔ puestos, conteo físico e inventario inicial, reporte de ventas | En construcción |
+| 3. Punto de venta | Caja sin internet por celular (prefijo por caja), lector por cámara, precio por mayor desde 5 prendas o una curva, precio de segunda, pagos efectivo/Nequi/Daviplata/llave/crédito, recibo por WhatsApp, clientes y cartera con abonos, cambios y devoluciones, base/gastos/cierre de caja, traslados bodega ↔ puestos, conteo físico e inventario inicial, reporte de ventas, cartera y rotación | Listo para piloto (modo local, abre sin internet); nube probada en Postgres local; falta probar la cámara en un Android real |
 | 4. Costos y margen | Costo real por lote vs estándar, margen por referencia, compras sugeridas | Después |
 
 ## Equipo de agentes (Fase 1 y 2)
@@ -106,6 +106,14 @@ ETIQUETAS para la TSC          → impresión directa (driver) o archivo TSPL (.
   recibe escaneando. Lo que no llega queda como diferencia.
 - **Conteo físico**: se escanea todo lo de un sitio y el sistema deja ajustes por las diferencias. El primer conteo
   de cada sitio carga el inventario que ya existía antes del sistema.
+
+### Pendientes técnicos del punto de venta
+- Unificar los dos lectores de código (`ui/inventario/Escaner.tsx` y el de `ui/pos/`).
+- `recibirTraslado` con fecha opcional por si el puesto lo registra días después.
+- Sin señal, una caja puede fiar por encima del cupo (solo ve su última copia); la nube lo rechaza al subir y la venta
+  queda marcada en la cola para que el administrador la revise.
+- Pantalla de ingreso con usuario (Supabase) y permisos de administrador en pantalla (hoy solo se avisan; la nube sí
+  los cumple).
 
 ## Preguntas abiertas (para Julián)
 1. **Impresora TSC**: modelo exacto (TE200, TE210, TTP-244…), tamaño de la etiqueta en mm, cuántas por fila, si

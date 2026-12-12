@@ -34,7 +34,7 @@ Se usan dos servicios gratuitos:
 
 ## Paso 2. Crear las tablas y cargar los datos (SQL Editor)
 
-En el repositorio hay 6 archivos que se pegan **en este orden**, uno por uno:
+En el repositorio hay 7 archivos que se pegan **en este orden**, uno por uno:
 
 | Orden | Archivo | Qué hace |
 |---|---|---|
@@ -43,13 +43,16 @@ En el repositorio hay 6 archivos que se pegan **en este orden**, uno por uno:
 | 3 | `supabase/migrations/0003_seguridad.sql` | Quién puede ver y hacer qué (roles) |
 | 4 | `supabase/migrations/0004_inventario.sql` | Quita las bases (Índigo/Negro/APT) y agrega insumos, ficha técnica, rollos de tela, kardex y códigos de barras |
 | 5 | `supabase/migrations/0005_arreglos.sql` | Calidad con **arreglo** y **baja**: guarda la revisión y crea sola la remisión de arreglo al tercero que dañó las prendas |
-| 6 | `supabase/seed.sql` | Los datos reales: satélites, tintorería, referencias con ficha técnica, tonos, telas, insumos y los 1056 códigos de barras del catálogo |
+| 6 | `supabase/migrations/0006_punto_venta.sql` | **Punto de venta**: cajas, clientes y crédito, ventas que se guardan sin internet, abonos, base/gastos/cierre de caja, traslados y conteo físico |
+| 7 | `supabase/seed.sql` | Los datos reales: satélites, tintorería, referencias con ficha técnica, tonos, telas, insumos, las cajas (M1, M2, BD) y los 1056 códigos de barras del catálogo |
 
-> **¿Ya tenía la base funcionando con los archivos 1 a 3?** No borre nada: corra el **4**, el **5** y el **6**.
-> Vea más abajo "Actualizar a la versión 2 (sin bases, con inventario)".
+> **¿Ya tenía la base funcionando con los archivos 1 a 3?** No borre nada: corra el **4**, el **5**, el **6** y el
+> **7**. Vea más abajo "Actualizar a la versión 2 (sin bases, con inventario)".
 >
-> **¿Ya tenía la base con los archivos 1 a 4?** Corra solo el **5** (`0005_arreglos.sql`). Vea más abajo
-> "Actualizar a la versión 3 (arreglos y bajas en calidad)".
+> **¿Ya tenía la base con los archivos 1 a 4?** Corra el **5**, el **6** y el **7**. Vea "Actualizar a la versión 3".
+>
+> **¿Ya tenía la base con los archivos 1 a 5?** Corra el **6** (`0006_punto_venta.sql`) y otra vez el **7**
+> (`seed.sql`, para las cajas). Vea más abajo "Actualizar a la versión 4 (punto de venta)".
 
 Para cada archivo:
 
@@ -146,13 +149,67 @@ Si la base ya tiene los archivos 1 a 4, haga esto **una vez**:
 |---|---|
 | `admin` | Registra calidad, envíos y recibos de arreglo; es el único que corrige o borra una revisión. Una revisión que ya creó remisiones de arreglo no se borra mientras existan esas remisiones. |
 | `produccion` | Registra calidad (con sus arreglos) y los recibos de arreglo. |
-| `bodega` | Registra calidad (con sus arreglos). Los recibos de arreglo los registra producción o el admin. |
+| `bodega` | Registra calidad (con sus arreglos). Desde 0006 también registra los **recibos** de arreglo. |
 | `vendedor` | No ve calidad ni remisiones. |
 
 > Para quien programa: la revisión ya **no** se puede insertar directo en `inspecciones_calidad` (se quitó el
 > permiso): se guarda con `registrar_inspeccion(p jsonb, p_dias_arreglo int)`, para que un arreglo nunca quede sin
 > su remisión. `registrar_remision` acepta `arreglo` e `inspeccionId`; a las de arreglo no se les exige que el
 > proceso esté en la ruta ni que el tercero esté activo (lo fino lo valida el dominio en la app).
+
+---
+
+## Actualizar a la versión 4 (punto de venta)
+
+Si la base ya tiene los archivos 1 a 5, haga esto **una vez**:
+
+1. **Antes**, saque una copia (ver "Copias de seguridad" al final), sobre todo de `perfiles` y `referencias`.
+2. Corra `supabase/migrations/0006_punto_venta.sql` en el SQL Editor (**Run**). Debe salir
+   **"Success. No rows returned"**. No borra ni cambia datos: agrega tablas, una columna y funciones. Se puede
+   repetir sin daño.
+3. Corra otra vez `supabase/seed.sql` (**Run**): crea las cajas **M1** (Puesto 1), **M2** (Puesto 2) y **BD**
+   (Bodega). Lo que ya existía no se toca.
+4. En Vercel haga **Redeploy** de la app.
+5. **Revise los usuarios con rol `vendedor`** (Table Editor → `perfiles`). Hasta la versión 3 el vendedor solo
+   miraba; **desde la 4 vende, crea clientes, recibe abonos y cierra caja**. Si alguien quedó como vendedor sin
+   serlo, cámbiele el rol o desactívelo (columna `activo` en `false`).
+
+**Revise que quedó bien:** en **Table Editor** deben aparecer las tablas `cajas` (con M1, M2 y BD), `clientes`,
+`ventas`, `abonos`, `movimientos_caja`, `cierres_caja`, `traslados`, `conteos` y `movimientos_producto`; en
+`referencias`, la columna nueva `precio_segunda` (vacía).
+
+**Qué trae la versión 4:**
+
+| Qué | Cómo funciona |
+|---|---|
+| **Caja = celular** | Cada celular que vende es una caja con prefijo (M1, M2, BD). Las ventas se numeran M1-0001, M1-0002… en el mismo celular. Las cajas las crea el admin (Maestros → Cajas). |
+| **Vende sin internet** | Si no hay señal la venta se guarda en el celular y sube sola cuando vuelve la señal. Si se manda dos veces, **no se duplica** (cada venta lleva un identificador único hecho en el celular). Lo que la nube rechace (por ejemplo, un crédito que se pasó del cupo) **no se pierde**: queda en el celular marcado para revisar. |
+| **La app abre sin internet** | La primera vez que se abre con señal queda guardada en el celular. Sin señal trabaja con el último catálogo, precios, clientes y stock que bajó. Órdenes, envíos, calidad y demás cosas de producción **sí necesitan internet**. |
+| **Crédito** | Solo a clientes que el **admin** autorizó, con cupo y plazo. Si dos cajas le fían al mismo cliente al mismo tiempo, la base las pone en fila: la segunda ve la deuda de la primera y no deja pasarse del cupo. |
+| **Anular una venta** | Solo el admin. La venta no se borra: queda anulada con el motivo. |
+| **Cierre de caja** | Uno por caja y por día. |
+| **Traslados** | Bodega los manda (sale del stock de bodega al enviar) y el puesto los recibe (entra al puesto). Recibir dos veces el mismo traslado se rechaza. |
+| **Conteo físico** | Deja un ajuste por cada diferencia. El primer conteo de un sitio carga el inventario que ya había. |
+| **Precio de segunda** | Columna nueva en referencias. Vacía = la segunda se vende a precio por mayor y la caja avisa. |
+
+**Quién puede qué en el punto de venta (desde 0006):**
+
+| Rol | Punto de venta |
+|---|---|
+| `admin` | Todo. Es el **único** que crea o cambia cajas, autoriza o cambia el **crédito** de un cliente y **anula** ventas. |
+| `vendedor` | Vende (también cambios y devoluciones), ve y crea clientes (sin crédito), recibe abonos, registra base, gastos y retiros, cierra la caja, manda y recibe traslados y hace conteos. |
+| `bodega` | Crea y recibe traslados y hace conteos. **Nuevo:** también registra el **recibo de arreglos** (cuando el tercero devuelve lo que arregló). |
+| `produccion` | Ve las ventas, los traslados y el stock; no vende ni ve clientes, cartera ni caja. |
+
+**Usuarios nuevos:** desde 0006 un usuario recién creado **no puede hacer nada** hasta que el admin le asigne un rol
+con `asignar_rol` (antes nacía como vendedor de solo lectura). Los que ya existían quedan igual.
+
+> Para quien programa: todo el punto de venta se escribe con funciones (`registrar_venta`, `anular_venta`,
+> `guardar_cliente`, `registrar_abono`, `registrar_movimiento_caja`, `registrar_cierre_caja`, `crear_traslado`,
+> `recibir_traslado`, `registrar_conteo`, `guardar_caja`, `ultimos_consecutivos`); las tablas no se pueden escribir
+> directo. Cada documento llega con `id` UUID del celular: el mismo id devuelve el que ya estaba. En la app,
+> `data/offline.ts` (`RepoConCola`) envuelve a `SupabaseRepo` y maneja la cola sin internet; `public/sw.js` es el
+> service worker que deja abrir la app sin señal (cambie su `VERSION` para limpiar copias viejas).
 
 ---
 
@@ -173,7 +230,7 @@ Si la base ya tiene los archivos 1 a 4, haga esto **una vez**:
 3. Clic en **Create user**. Repita para cada persona (por ejemplo: 2 administradores, 2 vendedores, y quien
    maneje producción y bodega).
 
-Todo usuario nuevo empieza como **vendedor** (solo puede mirar). Ahora hay que darle su rol.
+Todo usuario nuevo empieza **sin permisos** (no puede ver ni hacer nada). Ahora hay que darle su rol.
 
 ### 3.3 Asignar el rol
 
@@ -192,8 +249,17 @@ select asignar_rol('vendedor1@correo.com', 'vendedor');
 |---|---|
 | `admin` | Todo: maestros (satélites, tarifas, referencias…), órdenes, envíos y recibos, calidad, ingresos, pagos y usuarios. Es el único que ve **tarifas y pagos**. |
 | `produccion` | Crear y editar órdenes de corte, cambiarlas de satélite, anularlas, registrar envíos y recibos con los terceros (también los de arreglo) y, desde 0005, registrar calidad. **No ve tarifas ni pagos.** |
-| `bodega` | Registrar calidad (1ra / 2da / arreglo / baja) e ingresos a bodega. Ve las órdenes y los movimientos. |
-| `vendedor` | Solo mirar órdenes de corte e ingresos a bodega. |
+| `bodega` | Registrar calidad (1ra / 2da / arreglo / baja), ingresos a bodega y el recibo de arreglos; crear y recibir traslados; conteo físico. Ve las órdenes y los movimientos. |
+| `vendedor` | La **caja** del punto de venta: vender (también cambios y devoluciones), clientes (sin crédito), abonos, base, gastos, retiros y cierre de caja, mandar y recibir traslados y conteo físico. Mira órdenes de corte e ingresos a bodega. No ve calidad, remisiones, tarifas ni costos. |
+
+**Cómo dar el rol vendedor a quien atiende un puesto:**
+
+1. Cree el usuario (paso 3.2) con el correo de esa persona.
+2. En el SQL Editor corra `select asignar_rol('andrea@correo.com', 'vendedor');`
+3. En el celular de esa persona abra la app con internet, entre con su correo y clave, y elija la **caja** de ese
+   celular (M1, M2…). Si la caja no existe, el admin la crea en **Maestros → Cajas** (una por celular).
+4. Pídale que deje la app abierta un momento con señal: así baja el catálogo, los clientes y el stock para poder
+   vender cuando no haya internet.
 
 **Para quitarle el acceso a alguien:** en **Authentication** → **Users**, clic en los tres puntos de esa persona →
 **Delete user** (o **Ban user** para bloquearla temporalmente). Para cambiarle el rol, corra otra vez
@@ -262,15 +328,20 @@ sin nube (guarda los datos solo en ese navegador).
 Pruebas del SQL en un Postgres local (sin Supabase): `bash supabase/pruebas/correr.sh` (como un usuario que
 pueda crear bases, p. ej. `postgres`). Hace dos cosas:
 
-1. Base `df_migracion`: crea el esquema viejo (0001–0003), le mete datos **con bases**, corre 0004 y 0005 (dos veces
+1. Base `df_migracion`: crea el esquema viejo (0001–0003), le mete datos **con bases**, corre 0004, 0005 y 0006 (dos veces
    cada una) y la semilla, y revisa que todo quedó convertido (curva por talla, tela usada sumada, líneas sin base,
    colores).
 2. Base `df_prueba`: esquema 0001–0004 + semilla, y comprueba consecutivos, reasignación, prefijos, roles, rollos,
    kardex, consumo de tela, entrega de insumos, códigos de barras y que los costos solo los vea el admin. Después
    corre 0005 **sobre esos datos** y prueba los arreglos (`pruebas_arreglos.sql`): una revisión con 2 arreglos crea 2
    remisiones con números seguidos, si algo falla no queda nada, recibo de arreglo y permisos por rol.
+   Luego corre 0006 y prueba el punto de venta (`pruebas_punto_venta.sql`): ventas que no se duplican al reenviarlas,
+   pagos = total, crédito dentro del cupo, anulación solo admin, abonos, base única, cierre único, traslados y
+   doble recepción, conteos, permisos por rol y usuarios nuevos sin permisos.
 3. Concurrencia: que dos personas a la vez no saquen el mismo código de orden, de rollo, de barras ni número de
-   remisión (una revisión con arreglos mientras otro registra una remisión).
+   remisión (una revisión con arreglos mientras otro registra una remisión); que dos cajas que le fían al mismo
+   cliente al tiempo no se pasen del cupo; que dos celulares no reciban el mismo traslado; y que la misma venta
+   enviada dos veces a la vez quede una sola.
 
 ---
 
@@ -280,7 +351,8 @@ El plan gratis de Supabase **no** guarda copias descargables. Una vez por semana
 
 - **Table Editor** → abra cada tabla (`ordenes_corte`, `remisiones`, `inspecciones_calidad`,
   `ingresos_bodega`, `terceros`, `rollos_tela`, `movimientos_material`, `codigos_barras`, `insumos`,
-  `referencias`) → botón **Export** → **Export as CSV**, y guarde los archivos en Google Drive.
+  `referencias`, `clientes`, `ventas`, `abonos`, `movimientos_caja`, `cierres_caja`, `traslados`, `conteos`,
+  `movimientos_producto`, `perfiles`) → botón **Export** → **Export as CSV**, y guarde los archivos en Google Drive.
 - Si el negocio ya depende de la app, el plan **Pro** (unos 25 dólares al mes) hace copias diarias automáticas.
 
 ## Si algo sale mal
@@ -297,4 +369,11 @@ El plan gratis de Supabase **no** guarda copias descargables. Una vez por semana
 | "El rollo R0003 es de otra tela" | Elija rollos de la misma tela de la orden. |
 | Producción o bodega ven los costos vacíos | Es a propósito: los costos solo los ve el admin. |
 | Un SKU nuevo sacó un código menor a 77000001057 | Se cargaron ingresos antes que la semilla: corra `seed.sql` **antes** del primer ingreso a bodega. |
+| "No ha iniciado sesión o su usuario no tiene rol asignado" (usuario nuevo) | Un admin debe correr `select asignar_rol('su@correo.com', 'vendedor');` (o el rol que corresponda). |
+| "Sin señal: esto necesita internet. Las ventas sí se guardan sin señal" | Órdenes, envíos, calidad, rollos… necesitan internet. Espere a tener señal. |
+| La caja dice que hay ventas **pendientes por sincronizar** | Se hicieron sin señal: suben solas al volver la señal. Si una queda **rechazada** (por ejemplo, crédito pasado del cupo), revísela con el admin; no se pierde. |
+| "El número M1-0005 ya lo tiene otra venta" | El celular perdió su contador (se borraron los datos del navegador). Cierre y abra la app con señal: el contador se pone al día solo. |
+| "La caja M1 ya se cerró el …" | Cada caja se cierra una vez por día. |
+| "El traslado BD-T001 ya se recibió" | Otro celular ya lo recibió. |
+| "Solo un administrador autoriza o cambia el crédito de un cliente" | Es a propósito: el cupo y el plazo los pone el admin. |
 | La app dice que el proyecto no responde | El proyecto gratis se durmió: entre a Supabase y haga clic en **Restore project**. |

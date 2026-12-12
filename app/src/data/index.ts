@@ -9,8 +9,9 @@ let instancia: Promise<Repo> | null = null
 export function getRepo(): Promise<Repo> {
   instancia ??= (async (): Promise<Repo> => {
     if (import.meta.env.VITE_SUPABASE_URL) {
-      const { SupabaseRepo } = await import('./supabaseRepo')
-      return new SupabaseRepo(import.meta.env.VITE_SUPABASE_URL, import.meta.env.VITE_SUPABASE_ANON_KEY ?? '')
+      const [{ SupabaseRepo }, { RepoConCola }] = await Promise.all([import('./supabaseRepo'), import('./offline')])
+      // v4: la cola guarda copia de los datos y deja vender sin señal; el SupabaseRepo queda en `.interno` (sesión).
+      return new RepoConCola(new SupabaseRepo(import.meta.env.VITE_SUPABASE_URL, import.meta.env.VITE_SUPABASE_ANON_KEY ?? ''))
     }
     const { LocalRepo } = await import('./localRepo')
     return new LocalRepo()
