@@ -452,6 +452,16 @@ export function pendienteCalidadPorClave(
   return res
 }
 
+/**
+ * Fecha en que debía volver el arreglo con un tercero: la estimada del ÚLTIMO envío de arreglo o, si no la trae,
+ * su fecha + DIAS_ARREGLO. undefined si no hay envíos.
+ */
+export function regresoArreglo(c: Cuenta): Fecha | undefined {
+  const envios = ordenarRemisiones(c.envios)
+  const ultimo = envios[envios.length - 1]
+  return ultimo ? ultimo.fechaEstimadaRegreso || sumarDiasFecha(ultimo.fecha, DIAS_ARREGLO) : undefined
+}
+
 // ---------- Balance ----------
 
 export interface BalanceDetallado extends BalanceLote {
@@ -539,9 +549,7 @@ export function calcularBalance(
     .sort((a, b) => orden.ruta.indexOf(a.proceso) - orden.ruta.indexOf(b.proceso))
     .map((c) => {
       const enPoder = enPoderCuenta(c)
-      const envios = ordenarRemisiones(c.envios)
-      const ultimo = envios[envios.length - 1]
-      const fechaEstimadaRegreso = ultimo ? ultimo.fechaEstimadaRegreso || sumarDiasFecha(ultimo.fecha, DIAS_ARREGLO) : undefined
+      const fechaEstimadaRegreso = regresoArreglo(c)
       return {
         terceroId: c.terceroId,
         proceso: c.proceso,

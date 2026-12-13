@@ -2,8 +2,8 @@ import { useState } from 'react'
 import type { LineaRemision } from '../../domain/types'
 import { fecha as fmtFecha, hoy, money, NOMBRE_PROCESO, num } from '../format'
 import { NumInput, PieGuardar } from './comun'
-import { motivosArreglo, nombreMotivo, type Borrador, type Ctx, type Resultado } from './textos'
-import { estadoLote, nombreTercero, nombreTono, sumaMapa, type EstadoArreglo, type Mapa } from './estado'
+import { nombreMotivo, type Borrador, type Ctx, type Resultado } from './textos'
+import { nombreTercero, nombreTono, sumaMapa, vistaLote, type Mapa, type VistaArreglo } from './estado'
 import s from './flujo.module.css'
 
 /**
@@ -13,7 +13,7 @@ import s from './flujo.module.css'
 export default function FormReciboArreglo(props: { ctx: Ctx; inicial?: string; onGuardado: (r: Resultado) => void }) {
   const { ctx, inicial, onGuardado } = props
   const { orden, datos } = ctx
-  const est = estadoLote(orden, datos.remisiones, datos.inspecciones, datos.ingresos)
+  const est = vistaLote(orden, datos.remisiones, datos.inspecciones, datos.ingresos)
   const conPoder = est.arreglos.filter((a) => sumaMapa(a.enPoder) > 0).sort((a, b) => sumaMapa(b.enPoder) - sumaMapa(a.enPoder))
   const [key, setKey] = useState(conPoder.find((a) => a.key === inicial)?.key ?? conPoder[0]?.key ?? '')
 
@@ -40,17 +40,16 @@ export default function FormReciboArreglo(props: { ctx: Ctx; inicial?: string; o
   )
 }
 
-function ReciboArreglo(props: { ctx: Ctx; arreglo: EstadoArreglo; onGuardado: (r: Resultado) => void }) {
+function ReciboArreglo(props: { ctx: Ctx; arreglo: VistaArreglo; onGuardado: (r: Resultado) => void }) {
   const { ctx, arreglo, onGuardado } = props
   const { orden, datos, tallas, ref } = ctx
   const m = datos.maestros
-  const { terceroId, proceso, enPoder } = arreglo
+  const { terceroId, proceso, enPoder, motivos } = arreglo
   const nombre = nombreTercero(m, terceroId)
   const [fecha, setFecha] = useState(hoy())
   const [buenas, setBuenas] = useState<Mapa>(() => structuredClone(enPoder))
   const [defecto, setDefecto] = useState<Mapa>({})
   const [cierra, setCierra] = useState(false)
-  const motivos = motivosArreglo(datos.inspecciones, orden.id, proceso, terceroId)
 
   const filas = Object.keys(enPoder)
   const get = (mp: Mapa, k: string, t: string) => mp[k]?.[t] ?? 0

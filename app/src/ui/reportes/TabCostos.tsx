@@ -6,7 +6,7 @@ import type { OrdenCorte, Proceso } from '../../domain/types'
 import { money, num } from '../format'
 import type { Datos } from '../hooks'
 import { AvisoCalculo, Rango } from './comunes'
-import { costoEstandarPorPrenda, type CostoEstandar } from './materialesUi'
+import { costoEstandarPorPrenda, type CostoEstandar } from '../../domain/materialesReportes'
 import { agruparPorOrden, descargarCSV, enRango, intentar, pct } from './util'
 import s from './reportes.module.css'
 

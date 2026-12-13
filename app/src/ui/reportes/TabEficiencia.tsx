@@ -3,7 +3,7 @@ import { Link } from 'react-router-dom'
 import { metros, money, num } from '../format'
 import type { Datos } from '../hooks'
 import { AvisoCalculo, Rango } from './comunes'
-import { eficienciaCorte } from './materialesUi'
+import { eficienciaCorte } from '../../domain/materialesReportes'
 import { descargarCSV, intentar, nombreRef, pct } from './util'
 import s from './reportes.module.css'
 

@@ -1,9 +1,11 @@
 import type {
-  BalanceLote, Tercero, Curva, IngresoBodega, InspeccionCalidad, OrdenCorte, Proceso, Remision, Fecha, Talla,
+  BalanceLote, Tercero, Curva, IngresoBodega, InspeccionCalidad, MotivoRechazo, OrdenCorte, Proceso, Remision, Fecha,
+  Talla,
 } from './types'
 import {
-  calcularBalance, conteoInspecciones, cuentasArregloDeOrden, cuentasDeOrden, llaveTercero, partesClave,
-  partesLlaveTercero, pendienteCalidadPorClave, porEnviarArreglo, sumaCurva, type Conteo,
+  calcularBalance, conteoIngresos, conteoInspecciones, cuentasArregloDeOrden, cuentasDeOrden, disponiblePara,
+  llaveTercero, num, partesClave, partesLlaveTercero, pendienteCalidadPorClave, porEnviarArreglo, regresoArreglo, sumaCurva,
+  totalConteo, type Conteo, type Cuenta,
 } from './motor'
 
 /** Total de prendas de una curva por talla. */
@@ -58,6 +60,10 @@ export interface DetalleArreglo {
   porEnviar: LineaTallaTono[]
   /** Lo que el tercero tiene en arreglo (lo máximo que se le puede RECIBIR de arreglo). */
   enPoder: LineaTallaTono[]
+  /** Motivos con que calidad le mandó el arreglo (en el orden en que aparecen en las inspecciones). */
+  motivos: MotivoRechazo[]
+  /** Cuándo debía volver (igual que en `balanceLote().arreglos`). Sin envíos de arreglo: no viene. */
+  fechaEstimadaRegreso?: Fecha
 }
 
 /**
@@ -65,7 +71,10 @@ export interface DetalleArreglo {
  * el tercero tiene en su poder. Solo los que tienen algo pendiente. Para precargar el RECIBO de arreglo.
  */
 export function detalleArreglos(orden: OrdenCorte, remisiones: Remision[], inspecciones: InspeccionCalidad[]): DetalleArreglo[] {
-  const { cuentas } = cuentasArregloDeOrden(orden, remisiones)
+  return armarDetalleArreglos(orden, cuentasArregloDeOrden(orden, remisiones).cuentas, inspecciones)
+}
+
+function armarDetalleArreglos(orden: OrdenCorte, cuentas: Cuenta[], inspecciones: InspeccionCalidad[]): DetalleArreglo[] {
   const porEnviar = porEnviarArreglo(orden, inspecciones, cuentas)
   const llaves = new Set<string>([...porEnviar.keys(), ...cuentas.map((c) => llaveTercero(c.proceso, c.terceroId))])
   const res: DetalleArreglo[] = []
@@ -77,7 +86,10 @@ export function detalleArreglos(orden: OrdenCorte, remisiones: Remision[], inspe
       proceso,
       porEnviar: aLineas(porEnviar.get(llave) ?? new Map()),
       enPoder: aLineas(c?.saldo ?? new Map()),
+      motivos: motivosArreglo(inspecciones, orden.id, proceso, terceroId),
     }
+    const regreso = c ? regresoArreglo(c) : undefined
+    if (regreso) d.fechaEstimadaRegreso = regreso
     if (d.porEnviar.length || d.enPoder.length) res.push(d)
   }
   return res.sort((a, b) => orden.ruta.indexOf(a.proceso) - orden.ruta.indexOf(b.proceso) || a.terceroId.localeCompare(b.terceroId))
@@ -91,4 +103,136 @@ export function pendienteCalidadLote(orden: OrdenCorte, remisiones: Remision[], 
   const { cuentas } = cuentasDeOrden(orden, remisiones)
   const { cuentas: cuentasArreglo } = cuentasArregloDeOrden(orden, remisiones)
   return aLineas(pendienteCalidadPorClave(orden, cuentas, cuentasArreglo, conteoInspecciones(orden.id, inspecciones).revisado))
+}
+
+
+/**
+ * Motivos con que calidad mandó a arreglo prendas de un lote a un tercero en un proceso, sin repetir, en el orden
+ * en que aparecen. Con `inspeccionId`, solo los de esa inspección (para el texto de su remisión de arreglo).
+ */
+export function motivosArreglo(
+  inspecciones: InspeccionCalidad[], ordenCorteId: string, proceso: Proceso, terceroId: string, inspeccionId?: string,
+): MotivoRechazo[] {
+  const r: MotivoRechazo[] = []
+  for (const i of inspecciones) {
+    if (i.ordenCorteId !== ordenCorteId || (inspeccionId && i.id !== inspeccionId)) continue
+    for (const d of i.destinos ?? []) {
+      if (d.tipo === 'ARREGLO' && d.proceso === proceso && d.terceroId === terceroId && d.motivo && !r.includes(d.motivo)) {
+        r.push(d.motivo)
+      }
+    }
+  }
+  return r
+}
+
+/** Lo que tiene un tercero de un lote en un proceso, por talla + tono. */
+export interface EnPoderTercero {
+  terceroId: string
+  lineas: LineaTallaTono[]
+}
+
+/** Un proceso de la ruta del lote por talla + tono (remisiones normales, sin arreglos). */
+export interface DetalleProceso {
+  proceso: Proceso
+  /** Terceros que han tenido el lote en este proceso, en el orden de su primera remisión. */
+  terceros: string[]
+  /**
+   * Lo disponible para ENVIAR a este proceso: lo que volvió del proceso anterior (o lo cortado) − lo ya enviado.
+   * Antes de tintorería y en el envío a tintorería va sin tono (tono ''); de ahí en adelante, por tono.
+   */
+  disponible: LineaTallaTono[]
+  /** Lo que tiene cada tercero (lo máximo que se le puede RECIBIR). Solo los que tienen algo. */
+  enPoder: EnPoderTercero[]
+}
+
+/** Detalle por talla + tono de cada proceso de la ruta, en el orden de la ruta. Para precargar envíos y recibos. */
+export function detalleProcesos(orden: OrdenCorte, remisiones: Remision[]): DetalleProceso[] {
+  return armarDetalleProcesos(orden, cuentasDeOrden(orden, remisiones).cuentas)
+}
+
+function armarDetalleProcesos(orden: OrdenCorte, cuentas: Cuenta[]): DetalleProceso[] {
+  return orden.ruta.map((proceso) => {
+    const cs = cuentas.filter((c) => c.proceso === proceso)
+    return {
+      proceso,
+      terceros: cs.map((c) => c.terceroId),
+      disponible: aLineas(disponiblePara(orden, cuentas, proceso)),
+      enPoder: cs.map((c) => ({ terceroId: c.terceroId, lineas: aLineas(c.saldo) })).filter((x) => x.lineas.length > 0),
+    }
+  })
+}
+
+/** Prendas dañadas (bajas) de un lote que se le cobran a un tercero por un proceso. */
+export interface BajaPorTercero {
+  terceroId: string
+  proceso: Proceso
+  cantidad: number
+  /** Motivos con que calidad las marcó, sin repetir. */
+  motivos: MotivoRechazo[]
+}
+
+/**
+ * Bajas (dañadas) del lote por responsable (tercero + proceso), sumando los destinos BAJA de las inspecciones,
+ * en el orden en que aparecen. Se cobran a precio por mayor.
+ */
+export function bajasPorTercero(orden: OrdenCorte, inspecciones: InspeccionCalidad[]): BajaPorTercero[] {
+  const res: BajaPorTercero[] = []
+  for (const i of inspecciones) {
+    if (i.ordenCorteId !== orden.id) continue
+    for (const d of i.destinos ?? []) {
+      if (d.tipo !== 'BAJA') continue
+      let b = res.find((x) => x.terceroId === d.terceroId && x.proceso === d.proceso)
+      if (!b) res.push((b = { terceroId: d.terceroId, proceso: d.proceso, cantidad: 0, motivos: [] }))
+      b.cantidad += (d.lineas ?? []).reduce((s, l) => s + num(l.cantidad), 0)
+      if (d.motivo && !b.motivos.includes(d.motivo)) b.motivos.push(d.motivo)
+    }
+  }
+  return res
+}
+
+/** Primera y segunda aprobadas en calidad que aún no entran a bodega, por talla + tono. */
+export interface PendienteIngreso {
+  primera: LineaTallaTono[]
+  segunda: LineaTallaTono[]
+}
+
+/** Lo aprobado en calidad (primera y segunda) − lo ya ingresado a bodega, por talla + tono. Para precargar el ingreso. */
+export function pendienteIngresoLote(orden: OrdenCorte, inspecciones: InspeccionCalidad[], ingresos: IngresoBodega[]): PendienteIngreso {
+  const cal = conteoInspecciones(orden.id, inspecciones)
+  const ing = conteoIngresos(orden.id, ingresos)
+  const resta = (a: Conteo, b: Conteo): Conteo => {
+    const m: Conteo = new Map()
+    for (const [k, v] of a) m.set(k, v - (b.get(k) ?? 0))
+    return m
+  }
+  return { primera: aLineas(resta(cal.primera, ing.primera)), segunda: aLineas(resta(cal.segunda, ing.segunda)) }
+}
+
+/** Todo el detalle por talla + tono de un lote que necesitan las pantallas del flujo (el balance va aparte). */
+export interface DetalleLote {
+  procesos: DetalleProceso[]
+  /** Arreglos con algo pendiente (por enviar o en poder del tercero). */
+  arreglos: DetalleArreglo[]
+  bajasPorTercero: BajaPorTercero[]
+  /** Total marcado para arreglo en todas las inspecciones del lote (incluye lo que ya volvió). */
+  marcadoArreglo: number
+  pendienteCalidad: LineaTallaTono[]
+  pendienteIngreso: PendienteIngreso
+}
+
+/** Detalle por talla + tono del lote, con las mismas cuentas que `balanceLote`. */
+export function detalleLote(
+  orden: OrdenCorte, remisiones: Remision[], inspecciones: InspeccionCalidad[], ingresos: IngresoBodega[],
+): DetalleLote {
+  const { cuentas } = cuentasDeOrden(orden, remisiones)
+  const { cuentas: cuentasArreglo } = cuentasArregloDeOrden(orden, remisiones)
+  const cal = conteoInspecciones(orden.id, inspecciones)
+  return {
+    procesos: armarDetalleProcesos(orden, cuentas),
+    arreglos: armarDetalleArreglos(orden, cuentasArreglo, inspecciones),
+    bajasPorTercero: bajasPorTercero(orden, inspecciones),
+    marcadoArreglo: totalConteo(cal.arreglo),
+    pendienteCalidad: aLineas(pendienteCalidadPorClave(orden, cuentas, cuentasArreglo, cal.revisado)),
+    pendienteIngreso: pendienteIngresoLote(orden, inspecciones, ingresos),
+  }
 }

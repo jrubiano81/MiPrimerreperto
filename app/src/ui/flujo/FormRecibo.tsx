@@ -3,14 +3,14 @@ import type { LineaRemision, Proceso } from '../../domain/types'
 import { fecha as fmtFecha, hoy, NOMBRE_PROCESO, num } from '../format'
 import { NumInput, PieGuardar } from './comun'
 import type { Borrador, Ctx, Resultado } from './textos'
-import { deClave, estadoLote, etiquetaClave, nombreTercero, sumaMapa, type Mapa } from './estado'
+import { deClave, vistaLote, etiquetaClave, nombreTercero, sumaMapa, type Mapa } from './estado'
 import s from './flujo.module.css'
 
 /** Formulario de recogida (REC): por fila y talla, recibido bueno, con defecto y faltante. */
 export default function FormRecibo(props: { ctx: Ctx; proceso: Proceso; onGuardado: (r: Resultado) => void }) {
   const { ctx, proceso, onGuardado } = props
   const { orden, datos } = ctx
-  const est = estadoLote(orden, datos.remisiones, datos.inspecciones, datos.ingresos)
+  const est = vistaLote(orden, datos.remisiones, datos.inspecciones, datos.ingresos)
   const ep = est.procesos.find((p) => p.proceso === proceso)
   const conPoder = Object.entries(ep?.enPoder ?? {})
     .map(([id, mapa]) => ({ id, total: sumaMapa(mapa) }))

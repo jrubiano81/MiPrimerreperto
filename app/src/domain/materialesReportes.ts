@@ -1,5 +1,9 @@
-import type { EstadoLote, Maestros, MovimientoMaterial, OrdenCorte, Proceso, RolloTela, StockMaterial } from '../../domain/types'
-import { sumaCurva } from './util'
+/**
+ * Reglas de materiales para tablero y reportes: reparto del saldo de insumos entre órdenes, eficiencia de corte
+ * (tela estándar contra real) y costo estándar por prenda. Funciones puras.
+ */
+import type { EstadoLote, Maestros, MovimientoMaterial, OrdenCorte, Proceso, RolloTela, StockMaterial } from './types'
+import { sumaCurva } from './motor'
 
 // ---------- Alertas de inventario (Tablero) ----------
 
