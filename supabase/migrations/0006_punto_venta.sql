@@ -473,9 +473,10 @@ declare
   v_pagos    bigint := 0;
   v_credito  bigint := 0;
   v_deuda    bigint;
+  v_rol      text;
   l          record;
 begin
-  perform public.exigir_rol(array['admin', 'vendedor']);
+  v_rol := public.exigir_rol(array['admin', 'vendedor']);
   v_id := public._a_uuid(p ->> 'id', 'id');
 
   -- Idempotente: el mismo id no se guarda dos veces.
@@ -525,8 +526,17 @@ begin
        or not public._es_entero(l.e -> 'precioLista') or (l.e ->> 'precioLista')::bigint < 0 then
       raise exception '%: los precios van en pesos enteros, 0 o más.', l.e ->> 'sku' using hint = 'lineas';
     end if;
+    -- Dic 2026 (Julián): "sin rebaja, el precio solo lo cambia el admin". Lo que lleva va al precio de lista.
+    if v_rol <> 'admin' and (l.e ->> 'cantidad')::int > 0 and (l.e ->> 'precio')::bigint <> (l.e ->> 'precioLista')::bigint then
+      raise exception '%: el precio debe ser el de lista (%). Solo un administrador lo cambia.',
+        l.e ->> 'sku', public._pesos((l.e ->> 'precioLista')::bigint) using hint = 'lineas';
+    end if;
     v_total := v_total + (l.e ->> 'cantidad')::bigint * (l.e ->> 'precio')::bigint;
   end loop;
+  if v_rol <> 'admin' and coalesce((p ->> 'mayorManual')::boolean, false) then
+    raise exception 'Solo un administrador puede cobrar al por mayor una venta que no llega a 5 prendas o a una curva.'
+      using hint = 'tipoPrecio';
+  end if;
   if not public._es_entero(p -> 'total') or (p ->> 'total')::bigint <> v_total then
     raise exception 'El total de la venta (%) no cuadra con las prendas (%).',
       public._pesos(coalesce((p ->> 'total')::numeric, 0)::bigint), public._pesos(v_total) using hint = 'total';

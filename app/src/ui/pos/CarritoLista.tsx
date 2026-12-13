@@ -12,6 +12,8 @@ export function CarritoLista(props: {
   maestros: Maestros
   stock: Map<Sku, number>
   bodega: string
+  /** Solo el administrador cambia precios (la vendedora no rebaja). Las devoluciones sí se ajustan al precio que pagó. */
+  puedeCambiarPrecio?: boolean
   onCantidad: (clave: string, delta: number) => void
   onQuitar: (clave: string) => void
   onEditar: (clave: string, cambios: Partial<ItemCarrito>) => void
@@ -52,17 +54,23 @@ function Fila(props: Parameters<typeof CarritoLista>[0] & { i: ItemCarrito }) {
           <button type="button" className={`btn ${s.btnRed}`} aria-label={`Más ${nombre}`} onClick={() => props.onCantidad(k, 1)}>+</button>
         </div>
         <div className={s.der}>
-          <input
-            className={s.precio} aria-label={`Precio ${nombre}`} inputMode="numeric"
-            value={`$ ${i.precio.toLocaleString('es-CO')}`}
-            onChange={(e) => props.onEditar(k, { precio: plata(e.target.value) })}
-          />
+          {props.puedeCambiarPrecio !== false || dev ? (
+            <input
+              className={s.precio} aria-label={`Precio ${nombre}`} inputMode="numeric"
+              value={`$ ${i.precio.toLocaleString('es-CO')}`}
+              onChange={(e) => props.onEditar(k, { precio: plata(e.target.value) })}
+            />
+          ) : (
+            <div className={s.precio} aria-label={`Precio ${nombre}`}>{money(i.precio)}</div>
+          )}
           <div className={s.peq}>c/u · {dev ? '−' : ''}{money(abs * i.precio)}</div>
         </div>
       </div>
       {!dev && rebaja > 0 && (
         <div className={s.rebaja}>Rebaja {money(rebaja)} c/u <span className={s.tachado}>{money(i.precioLista)}</span>{' '}
-          <button type="button" className={s.link} onClick={() => props.onEditar(k, { precio: i.precioLista })}>quitar rebaja</button>
+          {props.puedeCambiarPrecio !== false && (
+            <button type="button" className={s.link} onClick={() => props.onEditar(k, { precio: i.precioLista })}>quitar rebaja</button>
+          )}
         </div>
       )}
       {!dev && i.precio > i.precioLista && <div className={s.peq}>Precio de lista {money(i.precioLista)}</div>}

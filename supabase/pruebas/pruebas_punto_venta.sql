@@ -14,7 +14,7 @@ language sql as $$
   select jsonb_strip_nulls(jsonb_build_object(
     'id', p_id, 'codigo', p_caja || '-' || lpad(p_consec::text, 4, '0'), 'cajaPrefijo', p_caja, 'consecutivo', p_consec,
     'bodega', p_bodega, 'fecha', '2026-12-12', 'clienteId', p_cliente, 'tipoPrecio', 'DETAL',
-    'lineas', coalesce(p_lineas, '[{"sku":"PT-SK-10-NG","referenciaCod":"SK","talla":"10","tono":"NG","calidad":"PRIMERA","cantidad":2,"precioLista":104990,"precio":100000}]'::jsonb),
+    'lineas', coalesce(p_lineas, '[{"sku":"PT-SK-10-NG","referenciaCod":"SK","talla":"10","tono":"NG","calidad":"PRIMERA","cantidad":2,"precioLista":100000,"precio":100000}]'::jsonb),
     'pagos', p_pagos,
     'total', (select coalesce(sum((e ->> 'cantidad')::int * (e ->> 'precio')::int), 0)
                 from jsonb_array_elements(coalesce(p_lineas, '[{"cantidad":2,"precio":100000}]'::jsonb)) e),
@@ -80,6 +80,12 @@ select pg_temp.igual((select count(*) from ventas), 1::bigint, 'reenviar no dupl
 -- El mismo código con otro id: el celular perdió su contador.
 select pg_temp.debe_fallar($$select registrar_venta(pg_temp.venta('a0000000-0000-4000-8000-000000000099', 1, '[{"medio":"EFECTIVO","valor":200000}]'))$$,
   'M1-0001 ya lo tiene otra venta');
+-- La vendedora no rebaja ni marca el precio por mayor a mano (solo el admin).
+select pg_temp.debe_fallar($$select registrar_venta(pg_temp.venta('a0000000-0000-4000-8000-000000000099', 2, '[{"medio":"EFECTIVO","valor":190000}]', null, 'M1', 'MADRUGON-1',
+  '[{"sku":"PT-SK-10-NG","referenciaCod":"SK","talla":"10","tono":"NG","calidad":"PRIMERA","cantidad":2,"precioLista":100000,"precio":95000}]'))$$,
+  'Solo un administrador lo cambia');
+select pg_temp.debe_fallar($$select registrar_venta(pg_temp.venta('a0000000-0000-4000-8000-000000000099', 2, '[{"medio":"EFECTIVO","valor":200000}]') || '{"tipoPrecio":"MAYOR","mayorManual":true}')$$,
+  'Solo un administrador puede cobrar al por mayor');
 select pg_temp.debe_fallar($$select registrar_venta(pg_temp.venta('a0000000-0000-4000-8000-000000000099', 2, '[{"medio":"EFECTIVO","valor":190000}]'))$$,
   'Los pagos suman $190.000 y el total es $200.000');
 select pg_temp.debe_fallar($$select registrar_venta(pg_temp.venta('a0000000-0000-4000-8000-000000000099', 2, '[{"medio":"EFECTIVO","valor":200000}]') || '{"total":5}')$$,

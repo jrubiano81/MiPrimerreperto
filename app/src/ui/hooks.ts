@@ -92,3 +92,64 @@ export function contadorCaja(prefijo: string, tipo: 'ventas' | 'traslados'): { a
   const actual = Number(localStorage.getItem(k) ?? 0) || 0
   return { actual, usar: (n) => localStorage.setItem(k, String(Math.max(n, Number(localStorage.getItem(k) ?? 0) || 0))) }
 }
+
+// ---------- Sesión y rol (dic 2026) ----------
+
+/** Lo que la app sabe de quién usa el celular. En modo local (sin nube) no hay usuarios: todo el que usa es admin. */
+export interface Sesion {
+  modo: 'local' | 'nube'
+  cargando: boolean
+  usuario: { id: string; email: string; nombre: string; rol: string | null } | null
+  esAdmin: boolean
+}
+
+interface ConSesion {
+  iniciarSesion(email: string, clave: string): Promise<void>
+  cerrarSesion(): Promise<void>
+  usuarioActual(): Promise<Sesion['usuario']>
+}
+
+/** El SupabaseRepo (directo o dentro de la cola sin señal), o null en modo local. */
+export async function repoNube(): Promise<ConSesion | null> {
+  const r = (await getRepo()) as Repo & { interno?: unknown }
+  const n = (r.interno ?? r) as Partial<ConSesion>
+  return typeof n.usuarioActual === 'function' ? (n as ConSesion) : null
+}
+
+const CLAVE_SESION = 'df-sesion'
+const oyentesSesion = new Set<() => void>()
+/** Avisa a todas las pantallas que la sesión cambió (entrar / salir). */
+export function sesionCambio() { oyentesSesion.forEach((f) => f()) }
+
+async function leerSesion(): Promise<Sesion> {
+  const nube = await repoNube()
+  if (!nube) {
+    const nombre = localStorage.getItem('df-usuario') ?? ''
+    return { modo: 'local', cargando: false, usuario: { id: 'local', email: '', nombre, rol: 'admin' }, esAdmin: true }
+  }
+  let usuario: Sesion['usuario'] = null
+  try {
+    usuario = await nube.usuarioActual()
+  } catch {
+    usuario = null
+  }
+  // Sin señal el perfil no se puede leer: se usa el rol guardado la última vez para ESE usuario (la nube igual revisa).
+  const guardado = JSON.parse(localStorage.getItem(CLAVE_SESION) ?? 'null') as Sesion['usuario']
+  if (usuario && !usuario.rol && guardado?.id === usuario.id && guardado.rol) usuario = { ...usuario, rol: guardado.rol }
+  if (usuario?.rol) {
+    localStorage.setItem(CLAVE_SESION, JSON.stringify(usuario))
+    if (usuario.nombre) localStorage.setItem('df-usuario', usuario.nombre)
+  }
+  return { modo: 'nube', cargando: false, usuario, esAdmin: usuario?.rol === 'admin' }
+}
+
+export function useSesion(): Sesion & { recargar: () => void } {
+  const [s, setS] = useState<Sesion>({ modo: 'local', cargando: true, usuario: null, esAdmin: false })
+  const cargar = useCallback(() => { void leerSesion().then(setS) }, [])
+  useEffect(() => {
+    cargar()
+    oyentesSesion.add(cargar)
+    return () => { oyentesSesion.delete(cargar) }
+  }, [cargar])
+  return { ...s, recargar: cargar }
+}

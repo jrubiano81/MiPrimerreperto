@@ -3,7 +3,7 @@ import { Link, useSearchParams } from 'react-router-dom'
 import { linkWhatsapp, parseSku, reciboTexto, siguienteCodigoVenta } from '../../domain/ventas'
 import type { Caja, Cliente, NuevaVenta, PagoVenta, Venta } from '../../domain/types'
 import { hoy, money, nombreBodega, nuevoId } from '../format'
-import { contadorCaja, useCajaLocal, useDatos, useUsuario, type Datos } from '../hooks'
+import { contadorCaja, useCajaLocal, useDatos, useSesion, useUsuario, type Datos } from '../hooks'
 import { BuscarManual } from '../pos/BuscarManual'
 import {
   agregar, cambiarCantidad, carritoVacio, cuenta, editar, lineasVenta, nombrePrenda, precioPagadoEn, quitar, regla,
@@ -41,6 +41,8 @@ type Paso = 'CARRITO' | 'COBRO' | 'FIN'
 
 function PantallaVender({ datos, caja, usuario }: { datos: Datos; caja: Caja; usuario: string }) {
   const { maestros } = datos
+  // Dic 2026: sin rebajas. El precio y el "por mayor a mano" solo los cambia un administrador.
+  const { esAdmin } = useSesion()
   const [params, setParams] = useSearchParams()
   const cambioId = params.get('cambio') ?? undefined
   const ventaOrigenParam = cambioId ? datos.ventas.find((v) => v.id === cambioId) : undefined
@@ -224,11 +226,13 @@ function PantallaVender({ datos, caja, usuario }: { datos: Datos; caja: Caja; us
       {c.lleva > 0 && (
         <div className="panel">
           <div className={carrito.tipo === 'MAYOR' ? s.mayor : s.detal} role="status" aria-label="Tipo de precio">{textoPrecio}</div>
-          <label className={s.switch}>
-            <input type="checkbox" checked={carrito.tipo === 'MAYOR'} disabled={r.mayor}
-              onChange={(e) => cambiarCarrito((x) => setMayorManual(x, e.target.checked, maestros))} />
-            Cobrar al por mayor
-          </label>
+          {esAdmin && (
+            <label className={s.switch}>
+              <input type="checkbox" checked={carrito.tipo === 'MAYOR'} disabled={r.mayor}
+                onChange={(e) => cambiarCarrito((x) => setMayorManual(x, e.target.checked, maestros))} />
+              Cobrar al por mayor (administrador)
+            </label>
+          )}
           {carrito.aviso && <div className={s.aviso}>{carrito.aviso}</div>}
           {sinPrecio2da.length > 0 && <div className={s.aviso}>Falta el precio de segunda ({sinPrecio2da.join(', ')}): se cobra a precio por mayor.</div>}
           {errRegla && <p className="err">{errRegla}</p>}
@@ -237,7 +241,7 @@ function PantallaVender({ datos, caja, usuario }: { datos: Datos; caja: Caja; us
 
       {items.length === 0 && <p className="muted" style={{ textAlign: 'center' }}>Escanee la primera prenda para empezar.</p>}
       <CarritoLista
-        items={items} maestros={maestros} stock={stock} bodega={caja.bodega}
+        items={items} maestros={maestros} stock={stock} bodega={caja.bodega} puedeCambiarPrecio={esAdmin}
         onCantidad={(k, d) => cambiarCarrito((x) => cambiarCantidad(x, k, d, maestros))}
         onQuitar={(k) => cambiarCarrito((x) => quitar(x, k, maestros))}
         onEditar={(k, cambios) => cambiarCarrito((x) => editar(x, k, cambios))}

@@ -112,8 +112,11 @@ ETIQUETAS para la TSC          → impresión directa (driver) o archivo TSPL (.
 - `recibirTraslado` con fecha opcional por si el puesto lo registra días después.
 - Sin señal, una caja puede fiar por encima del cupo (solo ve su última copia); la nube lo rechaza al subir y la venta
   queda marcada en la cola para que el administrador la revise.
-- Pantalla de ingreso con usuario (Supabase) y permisos de administrador en pantalla (hoy solo se avisan; la nube sí
-  los cumple).
+- Listo (dic 2026): pantalla para entrar con usuario en la nube; el precio y el "por mayor a mano" solo los ve el
+  administrador (la nube también lo exige). Pendiente: ocultar en pantalla las demás cosas de administrador (anular,
+  crédito, cajas) según el rol; hoy la nube las rechaza pero la pantalla todavía las muestra.
+- La sesión "Unificar el balance del lote en el dominio" trabaja en otra rama (domain/balance.ts, localRepo.ts,
+  supabaseRepo.ts): al unirla con esta hay que revisar choques con la v4 en localRepo y supabaseRepo.
 
 ## Preguntas abiertas (para Julián)
 1. **Impresora TSC**: modelo exacto (TE200, TE210, TTP-244…), tamaño de la etiqueta en mm, cuántas por fila, si
@@ -128,11 +131,10 @@ ETIQUETAS para la TSC          → impresión directa (driver) o archivo TSPL (.
 9. ¿La garra la pone el satélite después de tintorería en todos los lotes o solo en algunos?
 10. ~~¿Se le descuenta al satélite el faltante?~~ Sí, a precio por mayor, igual que las dañadas (dic 2026).
 11. Nombres correctos: ¿Abuanza o Aubanza? ¿Wilmar o Wilmer Gámez?
-12. **Precio de la segunda** por referencia (¿un valor fijo por referencia, o un % menos que el precio por mayor?).
-13. **Celulares de los puestos**: ¿Android o iPhone? (la lectura con cámara funciona directo en Android/Chrome; en
-    iPhone toca escribir o usar un lector Bluetooth).
-14. ¿Los vendedores pueden rebajar el precio? ¿Hasta cuánto sin permiso del administrador?
-15. ¿Cuántos celulares venden en cada puesto (uno o dos)?
+12. ~~Precio de la segunda~~ Julián lo pone a mano por referencia en "Precio de segunda" (dic 2026).
+13. ~~Celulares~~ Android → lectura directa con la cámara. Se instala como APK (PWABuilder / TWA), sin Play Store.
+14. ~~Rebajas~~ Sin rebaja: el precio solo lo cambia el administrador.
+15. ~~Celulares por puesto~~ Uno por puesto (M1, M2); en temporada se agrega otro desde Caja → "+ Agregar otro celular".
 
 ## Ideas nuevas para complementar (dic 2026)
 1. **Rótulo con código de barras en cada rollo**: al cortar se escanea el rollo y la tela se descuenta sola.

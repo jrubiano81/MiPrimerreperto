@@ -102,6 +102,22 @@ describe('totalVenta', () => {
 })
 
 describe('validarVenta', () => {
+  it('vendedora (sinCambiarPrecio): precio de lista pasa; rebaja y mayor a mano no', () => {
+    const op = { sinCambiarPrecio: true }
+    const bien = crearVenta({ lineas: [lineaVenta('PT-SK-10-NG', 2)] })
+    expect(validarVenta(bien, m, undefined, undefined, op)).toEqual([])
+    const rebajada = crearVenta({ lineas: [{ ...lineaVenta('PT-SK-10-NG', 2), precio: 95000 }] })
+    expect(rebajada.total).toBe(190000)
+    expect(validarVenta(rebajada, m)).toEqual([])
+    expect(validarVenta(rebajada, m, undefined, undefined, op).map((e) => e.mensaje).join()).toMatch(/solo un administrador lo cambia/)
+    const manual = crearVenta({ tipoPrecio: 'MAYOR', mayorManual: true, lineas: [lineaVenta('PT-SK-10-NG', 2, 'MAYOR')] })
+    expect(validarVenta(manual, m)).toEqual([])
+    expect(validarVenta(manual, m, undefined, undefined, op).map((e) => e.campo)).toEqual(['tipoPrecio'])
+    // La devolución va al precio que pagó (no se revisa contra la lista).
+    const cambio = crearVenta({ lineas: [{ ...lineaVenta('PT-SK-10-NG', -1), precio: 42000, reingresa: true }, lineaVenta('PT-SK-12-NG', 1)] })
+    expect(validarVenta(cambio, m, undefined, undefined, op)).toEqual([])
+  })
+
   it('venta al detal de 2 Skinny en efectivo: sin errores', () => {
     const v = crearVenta({ lineas: [lineaVenta('PT-SK-10-NG', 2)] })
     expect(v.total).toBe(209980)

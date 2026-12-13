@@ -134,8 +134,13 @@ const esEntero = (n: unknown): n is number => typeof n === 'number' && Number.is
  * - devolución (cantidad < 0): `reingresa` definido;
  * - `tipoPrecio` MAYOR sin cumplir la regla solo con `mayorManual`.
  * `saldo` = cartera actual del cliente (sin esta venta) si tiene crédito.
+ * `opciones.sinCambiarPrecio` (vendedora, dic 2026: "sin rebaja, el precio solo lo cambia el admin"): lo que lleva va
+ * exactamente al precio de lista y no puede marcar el precio por mayor a mano. Las devoluciones no se revisan (van al
+ * precio que pagó el cliente).
  */
-export function validarVenta(v: NuevaVenta, maestros: Maestros, cliente?: Cliente, saldo?: SaldoCliente): ErrorValidacion[] {
+export function validarVenta(
+  v: NuevaVenta, maestros: Maestros, cliente?: Cliente, saldo?: SaldoCliente, opciones?: { sinCambiarPrecio?: boolean },
+): ErrorValidacion[] {
   const errores: ErrorValidacion[] = []
   const err = (campo: string, mensaje: string) => { errores.push({ campo, mensaje }) }
 
@@ -176,7 +181,13 @@ export function validarVenta(v: NuevaVenta, maestros: Maestros, cliente?: Client
     if (num(l.cantidad) < 0 && typeof l.reingresa !== 'boolean') {
       err(campo, `Indica si la prenda devuelta ${l.sku} vuelve buena al inventario o viene con defecto.`)
     }
+    if (opciones?.sinCambiarPrecio && num(l.cantidad) > 0 && l.precio !== l.precioLista) {
+      err(campo, `El precio de ${l.sku} debe ser el de lista (${pesos(l.precioLista)}): solo un administrador lo cambia.`)
+    }
   })
+  if (opciones?.sinCambiarPrecio && v.mayorManual) {
+    err('tipoPrecio', 'Solo un administrador puede cobrar al por mayor una venta que no llega a 5 prendas o a una curva.')
+  }
 
   // Precio por mayor
   if (v.tipoPrecio !== 'MAYOR' && v.tipoPrecio !== 'DETAL') err('tipoPrecio', 'Escoge si la venta va a precio por mayor o al detal.')

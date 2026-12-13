@@ -345,6 +345,59 @@ pueda crear bases, p. ej. `postgres`). Hace dos cosas:
 
 ---
 
+## Instalar la app como APK en los celulares Android (sin Play Store)
+
+La app queda como un ícono "DF ERP" en el celular, abre a pantalla completa (sin la barra del navegador) directo en
+**Vender**, y sigue vendiendo sin señal. Por dentro es la misma página publicada en Vercel: cuando se publica una
+versión nueva, el celular la recibe solo; **no hay que reinstalar el APK** (solo si cambia el nombre o el ícono).
+
+**Antes de empezar:** la app ya debe estar publicada (Paso 5) y abrir bien en el celular con su dirección
+`https://…vercel.app`.
+
+### 1. Sacar el APK (una sola vez, desde un computador)
+1. Entre a **https://www.pwabuilder.com**, pegue la dirección de la app y clic en **Start**.
+2. Espere el informe. Debe salir que tiene *manifest* y *service worker*. Clic en **Package for stores**.
+3. En **Android** clic en **Generate Package** y luego en **Options** (opciones). Revise:
+   - **Package ID**: `co.dfjeans.erp` (tiene que ser exactamente este).
+   - **App name**: `DF Jeans · ERP` · **Launcher name**: `DF ERP`.
+   - **Signing key**: *Create new*. Llene nombre y clave como le pida.
+4. Clic en **Download**. Baja un archivo `.zip`. Descomprímalo.
+5. **Guarde en un lugar seguro** (Drive privado) el archivo `signing.keystore` y el texto `signing-key-info.txt` que
+   vienen en el zip. Sin ellos no se puede sacar una versión nueva del APK con el mismo ícono instalado.
+
+### 2. Quitar la barra del navegador (verificar el dominio)
+1. En el zip viene un archivo `assetlinks.json`. Ábralo con el Bloc de notas y copie todo el texto.
+2. En GitHub, abra `app/public/.well-known/assetlinks.json`, clic en el lápiz (editar), borre lo que hay, pegue el
+   texto copiado y guarde (**Commit changes**). Vercel publica solo en 1 o 2 minutos.
+3. Compruebe abriendo `https://SU-DIRECCION/.well-known/assetlinks.json`: debe mostrar el texto con la huella.
+
+Si se salta este paso el APK funciona igual, pero arriba aparece una barra con la dirección de la página.
+
+### 3. Instalar en cada celular
+1. Mande al celular el archivo que termina en **`.apk`** (no el `.aab`): por WhatsApp a usted mismo, por Drive o con
+   cable.
+2. En el celular toque el archivo. Android pregunta si permite instalar apps de esa fuente (WhatsApp, Archivos o
+   Drive): toque **Configuración** → active **Permitir de esta fuente** → vuelva atrás.
+3. Toque **Instalar**. Si sale "Play Protect: app desconocida", toque **Más detalles** → **Instalar de todas formas**.
+4. **La primera vez, con internet**: abra **DF ERP**, entre con el usuario de la vendedora, vaya a **Caja** y escoja
+   la caja del puesto (M1, M2…). Espere unos segundos en **Vender** para que baje el catálogo y los precios.
+5. Cuando pida permiso para la **cámara**, toque **Permitir** (es para leer los códigos de barras).
+6. Pruebe con el modo avión puesto: abra la app, haga una venta de prueba y quítelo; la venta sube sola y el aviso
+   "por subir" desaparece.
+
+### Un celular más en temporada
+Instale el mismo APK en el celular nuevo. Entre como **administrador**, vaya a **Caja** → **+ Agregar otro celular**,
+escoja el sitio (el prefijo sale solo: M1B si ya existe M1) y créela. Luego salga y entre con el usuario de la
+vendedora. Al terminar la temporada desactive esa caja en **Maestros → Cajas**.
+
+### Si algo sale mal
+| Qué pasa | Qué hacer |
+|---|---|
+| Arriba sale la barra con la dirección | Falta el paso 2, o la huella pegada no es la del zip. Revise la dirección `/.well-known/assetlinks.json`. |
+| "La app no está instalada" al abrir el APK | Hay otra versión firmada con otra llave: desinstale la anterior y vuelva a instalar. |
+| Sin señal la app no abre | La primera vez necesita internet. Ábrala una vez con señal, entre y espere en Vender. |
+| No lee con la cámara | Revise el permiso de cámara del celular (Ajustes → Apps → DF ERP → Permisos) o escriba el código. |
+
 ## Copias de seguridad
 
 El plan gratis de Supabase **no** guarda copias descargables. Una vez por semana (o antes de cambios grandes):

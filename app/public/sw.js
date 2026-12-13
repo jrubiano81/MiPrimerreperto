@@ -8,9 +8,13 @@
  * - NUNCA guarda llamadas a Supabase (otro origen) ni nada que no sea GET: los datos los maneja data/offline.ts.
  * - Al cambiar VERSION se borran las copias viejas.
  */
-const VERSION = 'v4.1'
+const VERSION = 'v4.2'
 const CACHE = `df-erp-${VERSION}`
-const BASICOS = ['/', '/index.html', '/favicon.svg', '/icons.svg']
+const BASICOS = [
+  '/', '/index.html', '/favicon.svg', '/icons.svg', '/manifest.webmanifest',
+  '/iconos/icono-192.png', '/iconos/icono-512.png', '/iconos/icono-maskable-192.png', '/iconos/icono-maskable-512.png',
+  '/iconos/apple-touch-icon.png',
+]
 /** Con señal débil fetch se queda colgado: después de esto se abre la copia. */
 const ESPERA_NAVEGACION_MS = 4000
 

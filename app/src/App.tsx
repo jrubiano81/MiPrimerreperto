@@ -2,6 +2,8 @@ import { lazy, Suspense } from 'react'
 import { BrowserRouter, NavLink, Route, Routes } from 'react-router-dom'
 import Pendiente from './ui/pages/Pendiente'
 import EstadoSync from './ui/components/EstadoSync'
+import Entrar, { UsuarioEncabezado } from './ui/components/Entrar'
+import { useSesion } from './ui/hooks'
 
 /*
  * Rutas y dueños (cada agente solo edita SUS páginas; este archivo lo edita el director):
@@ -44,12 +46,17 @@ const MENU: [string, string][] = [
 ]
 
 export default function App() {
+  const sesion = useSesion()
+  // En la nube hay que entrar con usuario (y tener rol). En modo local no hay usuarios.
+  if (sesion.cargando) return <p className="muted" style={{ padding: 16 }}>Cargando…</p>
+  if (sesion.modo === 'nube' && !sesion.usuario?.rol) return <Entrar sesion={sesion} />
   return (
     <BrowserRouter>
       <div className="app">
         <header className="top">
           <div className="brand">DF<small>ERP</small></div>
           <EstadoSync />
+          <UsuarioEncabezado sesion={sesion} />
           <nav>{MENU.map(([to, t]) => <NavLink key={to} to={to} end={to === '/'}>{t}</NavLink>)}</nav>
         </header>
         <main>

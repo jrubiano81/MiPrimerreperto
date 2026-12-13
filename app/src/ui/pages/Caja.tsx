@@ -4,7 +4,7 @@ import { resumenCaja } from '../../domain/caja'
 import { linkWhatsapp } from '../../domain/ventas'
 import { BODEGAS, type Caja as TCaja, type CierreCaja, type MedioPago, type ResumenCaja, type TipoMovCaja } from '../../domain/types'
 import { fecha as fechaLarga, hoy, money, nombreBodega, NOMBRE_MEDIO_PAGO, NOMBRE_MOV_CAJA, nuevoId } from '../format'
-import { contadorCaja, useCajaLocal, useDatos, useUsuario, type Datos } from '../hooks'
+import { contadorCaja, useCajaLocal, useDatos, useSesion, useUsuario, type Datos } from '../hooks'
 import { CampoPlata, Confirmar, Pagina, PedirUsuario } from '../pos/comun'
 import { cierreTexto, textoDiferencia } from '../pos/textos'
 import { conTiempo, hora, intentar, textoError } from '../pos/util'
@@ -64,6 +64,7 @@ export default function Caja() {
 
 function EscogerCaja(props: { datos: Datos; actual: string; onEscoger: (p: string) => void; onCancelar?: () => void }) {
   const activas = (props.datos.maestros.cajas ?? []).filter((c) => c.activo)
+  const { esAdmin } = useSesion()
   const [crear, setCrear] = useState(activas.length === 0)
   return (
     <>
@@ -81,16 +82,30 @@ function EscogerCaja(props: { datos: Datos; actual: string; onEscoger: (p: strin
         </div>
         {props.onCancelar && <button type="button" className={`btn ${s.ancho}`} style={{ marginTop: 10 }} onClick={props.onCancelar}>Volver</button>}
       </div>
-      {crear ? <CrearCaja datos={props.datos} onCreada={props.onEscoger} /> : (
-        <button type="button" className={s.link} onClick={() => setCrear(true)}>Crear otra caja (administrador)</button>
+      {!esAdmin ? (
+        <p className="muted">¿Un celular más para temporada? El administrador crea la caja (aquí mismo o en Maestros → Cajas) y después
+          la escoges en este celular.</p>
+      ) : crear ? <CrearCaja datos={props.datos} onCreada={props.onEscoger} /> : (
+        <button type="button" className={`btn ${s.ancho}`} onClick={() => setCrear(true)}>+ Agregar otro celular (otra caja)</button>
       )}
     </>
   )
 }
 
+/** Prefijo libre para un celular más en el sitio: M1 → M1B → M1C…; Bodega: BD → BDB… */
+function prefijoSugerido(bodega: string, cajas: TCaja[]): string {
+  const base = bodega === 'BODEGA' ? 'BD' : bodega.startsWith('MADRUGON-') ? `M${bodega.slice(9)}` : bodega.slice(0, 2).toUpperCase()
+  const usados = new Set(cajas.map((c) => c.prefijo))
+  if (!usados.has(base)) return base
+  for (const l of 'BCDEFGHIJ') if (!usados.has(base + l)) return base + l
+  return ''
+}
+
 function CrearCaja(props: { datos: Datos; onCreada: (p: string) => void }) {
-  const [prefijo, setPrefijo] = useState('')
-  const [bodega, setBodega] = useState<string>(BODEGAS[1]?.id ?? BODEGAS[0].id)
+  const cajas = props.datos.maestros.cajas ?? []
+  const [bodega, setBodegaRaw] = useState<string>(BODEGAS[1]?.id ?? BODEGAS[0].id)
+  const [prefijo, setPrefijo] = useState(() => prefijoSugerido(BODEGAS[1]?.id ?? BODEGAS[0].id, cajas))
+  const setBodega = (b: string) => { setBodegaRaw(b); setPrefijo(prefijoSugerido(b, cajas)) }
   const [nombre, setNombre] = useState('')
   const [err, setErr] = useState('')
   const [guardando, setGuardando] = useState(false)
@@ -109,14 +124,16 @@ function CrearCaja(props: { datos: Datos; onCreada: (p: string) => void }) {
   }
   return (
     <div className={`panel ${s.admin}`}>
-      <b>Crear caja · Solo administrador</b>
+      <b>Agregar celular · Solo administrador</b>
+      <p className={s.peq} style={{ margin: '4px 0 8px' }}>Escoge el sitio: el prefijo sale solo (M1B si ya existe M1). Al crearla,
+        este celular queda como esa caja. Cuando pase la temporada, desactívala en Maestros → Cajas.</p>
       <div className={s.grid2}>
-        <label>Prefijo (ej. M1, M2, BD)<input value={prefijo} maxLength={4} onChange={(e) => setPrefijo(e.target.value.toUpperCase())} /></label>
         <label>Sitio
           <select value={bodega} onChange={(e) => setBodega(e.target.value)}>
             {BODEGAS.map((b) => <option key={b.id} value={b.id}>{b.nombre}</option>)}
           </select>
         </label>
+        <label>Prefijo<input value={prefijo} maxLength={4} onChange={(e) => setPrefijo(e.target.value.toUpperCase())} /></label>
         <label>Nombre<input value={nombre} placeholder="Puesto 1 · celular de Andrea" onChange={(e) => setNombre(e.target.value)} /></label>
       </div>
       {err && <p className="err">{err}</p>}
