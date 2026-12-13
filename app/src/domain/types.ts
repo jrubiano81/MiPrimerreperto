@@ -101,6 +101,11 @@ export interface Referencia {
   ficha?: LineaFicha[]
   precioMayor: COP
   precioDetal: COP
+  /**
+   * v4: precio de la SEGUNDA (prenda con defecto leve que se vende más barata). Es uno solo, para mayor y detal.
+   * Sin definir = se vende a precio por mayor y la caja avisa que falta el precio.
+   */
+  precioSegunda?: COP
   activo: boolean
 }
 
@@ -167,6 +172,8 @@ export interface Maestros {
   tonos: Tono[]
   telas: Tela[]
   insumos: Insumo[]
+  /** v4: cajas del punto de venta (un celular que vende = una caja). */
+  cajas?: Caja[]
 }
 
 // ---------- Orden de corte (= lote) ----------
@@ -558,3 +565,293 @@ export interface ErrorValidacion {
 
 /** Días que normalmente se demora un arreglo (regreso estimado del ENVIO de arreglo). */
 export const DIAS_ARREGLO = 5
+
+// ---------- Punto de venta (v4, dic 2026) ----------
+/*
+ * Lo que dijo Julián: en el Madrugón la señal va y viene → la caja vende SIN internet y sincroniza después.
+ * Pagos: efectivo, Nequi, Daviplata y llave (Bre-B). Crédito solo a unos pocos mayoristas.
+ * Precio por mayor desde una curva completa de una referencia o desde 5 prendas.
+ *
+ * Por eso los documentos de la caja (ventas, abonos, movimientos de caja, cierres, traslados, conteos) llevan un
+ * `id` UUID creado en el celular y un `codigo` con el prefijo de la caja + consecutivo del celular: al sincronizar,
+ * reenviar el mismo documento no lo duplica (el Repo lo guarda una sola vez por id).
+ *
+ * El stock de producto terminado (por SKU y sitio) =
+ *   ingresos a bodega + Σ movimientos de producto (inventario inicial, ajustes de conteo, traslados)
+ *   − prendas vendidas + prendas devueltas que reingresan (de las ventas no anuladas).
+ */
+
+/** Medios de pago. CREDITO = el cliente queda debiendo (solo clientes con crédito autorizado). */
+export type MedioPago = 'EFECTIVO' | 'NEQUI' | 'DAVIPLATA' | 'LLAVE' | 'CREDITO'
+export const MEDIOS_PAGO: readonly MedioPago[] = ['EFECTIVO', 'NEQUI', 'DAVIPLATA', 'LLAVE', 'CREDITO'] as const
+
+/** Desde cuántas prendas en una misma venta aplica el precio por mayor (o con una curva completa de una referencia). */
+export const MIN_PRENDAS_MAYOR = 5
+
+/** Una caja = un celular (o PC) que vende o mueve mercancía en un sitio. Su prefijo arma los consecutivos sin internet. */
+export interface Caja {
+  /** 'M1', 'M2', 'M1B', 'BD'. Único. Letras y números, máx. 4. */
+  prefijo: string
+  /** Sitio donde vende (id de BODEGAS). */
+  bodega: string
+  nombre: string // 'Puesto 1 · celular de Andrea'
+  activo: boolean
+}
+
+export interface Cliente {
+  /** UUID (se puede crear sin internet desde la caja). */
+  id: string
+  nombre: string
+  /** Celular/WhatsApp, solo dígitos con indicativo: '573001234567'. Sirve para buscarlo y mandarle el recibo. */
+  telefono?: string
+  tipo: 'MAYORISTA' | 'DETAL'
+  /** Cédula o NIT. */
+  documento?: string
+  ciudad?: string
+  /** Crédito autorizado por un administrador. Sin esto NO se le puede fiar. */
+  credito?: { cupo: COP; plazoDias: number }
+  activo: boolean
+  notas?: string
+  creadoEn: FechaHora
+}
+
+export interface LineaVenta {
+  sku: Sku
+  referenciaCod: string
+  talla: Talla
+  tono: string
+  calidad: 'PRIMERA' | 'SEGUNDA'
+  /** + lo que lleva; − lo que devuelve (cambio o devolución). Nunca 0. */
+  cantidad: number
+  /** Precio de lista por unidad que aplicaba (mayor, detal o segunda). */
+  precioLista: COP
+  /** Precio cobrado por unidad (menor que la lista si el vendedor rebajó). */
+  precio: COP
+  /** Solo devoluciones (cantidad < 0): true = vuelve al inventario vendible; false = viene con defecto, no suma stock. */
+  reingresa?: boolean
+  /** Solo devoluciones: por qué la devuelven ('Talla', 'Costura', 'No le gustó'…). */
+  motivoDevolucion?: string
+  /** Código del lote si se sabe (WA001): para saber qué satélite hizo la prenda devuelta. */
+  loteCodigo?: string
+}
+
+export interface PagoVenta {
+  medio: MedioPago
+  /** + recibido del cliente; − devuelto al cliente (devolución en plata). */
+  valor: COP
+  /** Nequi/Daviplata/llave: número de comprobante o últimos dígitos. */
+  referencia?: string
+}
+
+export interface Venta {
+  /** UUID creado en el celular. */
+  id: string
+  /** Prefijo de la caja + consecutivo de ventas de esa caja, 4 dígitos: 'M1-0001'. Único. */
+  codigo: string
+  cajaPrefijo: string
+  consecutivo: number
+  /** Sitio de donde sale (y adonde vuelve lo devuelto). */
+  bodega: string
+  fecha: Fecha
+  clienteId?: string
+  /** MAYOR por regla (curva completa o ≥ MIN_PRENDAS_MAYOR prendas) o porque el vendedor lo marcó (`mayorManual`). */
+  tipoPrecio: 'MAYOR' | 'DETAL'
+  mayorManual?: boolean
+  lineas: LineaVenta[]
+  /** Σ pagos = total. Puede haber varios medios. CREDITO solo con cliente con crédito y sin pasarse del cupo. */
+  pagos: PagoVenta[]
+  /** Σ cantidad × precio. Negativo si devolvió más de lo que llevó. */
+  total: COP
+  /** Solo para el recibo: efectivo que entregó el cliente (las vueltas = recibido − pago en efectivo). */
+  efectivoRecibido?: COP
+  /** En cambios/devoluciones: venta original, si se encontró. */
+  ventaOrigenId?: string
+  /** Solo un administrador anula. Al anular, la mercancía vuelve al sitio y los pagos salen de la caja. */
+  anulada?: { fecha: FechaHora; motivo: string; por: string }
+  observaciones?: string
+  vendedor: string
+  /** Hora en el celular al hacer la venta. */
+  creadoEn: FechaHora
+  /** Hora en que la guardó el Repo de verdad (nube o navegador). Vacío = en cola, pendiente por sincronizar. */
+  sincronizadoEn?: FechaHora
+}
+
+export type NuevaVenta = Omit<Venta, 'anulada' | 'sincronizadoEn'>
+
+/** Pago de un cliente a su cuenta de crédito. Se aplica a las ventas a crédito más viejas primero. */
+export interface AbonoCartera {
+  id: string // UUID del celular
+  clienteId: string
+  fecha: Fecha
+  valor: COP
+  medio: Exclude<MedioPago, 'CREDITO'>
+  referencia?: string
+  /** Caja donde se recibió (para el cierre). Sin caja = se recibió en la oficina. */
+  cajaPrefijo?: string
+  observaciones?: string
+  registradoPor: string
+  creadoEn: FechaHora
+  sincronizadoEn?: FechaHora
+}
+
+export type NuevoAbono = Omit<AbonoCartera, 'sincronizadoEn'>
+
+/** Cartera de un cliente con crédito (la calcula domain/cartera.ts). */
+export interface SaldoCliente {
+  clienteId: string
+  cupo: COP
+  /** Ventas a crédito − abonos. */
+  debe: COP
+  /** cupo − debe (puede ser negativo si se pasó). */
+  disponible: COP
+  /** Lo que ya pasó el plazo. */
+  vencido: COP
+  /** Días de la deuda vencida más vieja (0 si no hay). */
+  diasMora: number
+  /** Ventas a crédito con saldo, la más vieja primero. */
+  pendientes: { ventaId: string; codigo: string; fecha: Fecha; vence: Fecha; valor: COP; saldo: COP }[]
+}
+
+export type TipoMovCaja =
+  | 'BASE' // efectivo con que abre la caja (+)
+  | 'GASTO' // almuerzo, transporte, bolsas… (−)
+  | 'RETIRO' // el dueño se lleva plata de la caja (−)
+
+export interface MovimientoCaja {
+  id: string // UUID del celular
+  cajaPrefijo: string
+  fecha: Fecha
+  tipo: TipoMovCaja
+  /** Siempre positivo; el tipo dice si suma o resta. Solo efectivo. */
+  valor: COP
+  concepto: string
+  registradoPor: string
+  creadoEn: FechaHora
+  sincronizadoEn?: FechaHora
+}
+
+export type NuevoMovimientoCaja = Omit<MovimientoCaja, 'sincronizadoEn'>
+
+/** Cuadre del día de una caja (lo calcula domain/caja.ts). */
+export interface ResumenCaja {
+  cajaPrefijo: string
+  fecha: Fecha
+  ventas: number
+  prendasVendidas: number
+  prendasDevueltas: number
+  /** Ventas a precio por mayor / al detal (valor). */
+  totalMayor: COP
+  totalDetal: COP
+  /** Rebajas: Σ (precioLista − precio) × cantidad de lo vendido. */
+  descuentos: COP
+  /** Neto por medio de pago de las ventas del día (con signo). */
+  ventasPorMedio: Partial<Record<MedioPago, COP>>
+  /** Abonos de cartera recibidos en esta caja por medio. */
+  abonosPorMedio: Partial<Record<MedioPago, COP>>
+  base: COP
+  gastos: COP
+  retiros: COP
+  /** base + efectivo de ventas + efectivo de abonos − gastos − retiros. */
+  efectivoEsperado: COP
+}
+
+export interface CierreCaja {
+  id: string // UUID del celular
+  cajaPrefijo: string
+  fecha: Fecha
+  /** Foto del resumen al cerrar. */
+  resumen: ResumenCaja
+  efectivoContado: COP
+  /** contado − esperado (negativo = falta plata). */
+  diferencia: COP
+  observaciones?: string
+  cerradoPor: string
+  creadoEn: FechaHora
+  sincronizadoEn?: FechaHora
+}
+
+export type NuevoCierreCaja = Omit<CierreCaja, 'sincronizadoEn'>
+
+/** Prenda identificada por SKU (se repite en traslados y conteos). */
+export interface LineaSku {
+  sku: Sku
+  referenciaCod: string
+  talla: Talla
+  tono: string
+  calidad: 'PRIMERA' | 'SEGUNDA'
+  cantidad: number
+}
+
+/** Mercancía que va de un sitio a otro (bodega → puesto, puesto → puesto, puesto → bodega). */
+export interface Traslado {
+  id: string // UUID del celular
+  /** Prefijo de la caja que lo envía + 'T' + consecutivo de traslados de esa caja, 3 dígitos: 'BD-T001'. */
+  codigo: string
+  cajaPrefijo: string
+  consecutivo: number
+  fecha: Fecha
+  origen: string
+  destino: string
+  /** Lo que salió. Al enviar se descuenta del origen. */
+  lineas: LineaSku[]
+  estado: 'EN_CAMINO' | 'RECIBIDO'
+  /** Lo que llegó (al recibir se suma al destino). Si falta algo queda como diferencia del traslado. */
+  recibido?: LineaSku[]
+  enviadoPor: string
+  recibidoPor?: string
+  recibidoEn?: FechaHora
+  observaciones?: string
+  creadoEn: FechaHora
+  sincronizadoEn?: FechaHora
+}
+
+export type NuevoTraslado = Omit<Traslado, 'estado' | 'recibido' | 'recibidoPor' | 'recibidoEn' | 'sincronizadoEn'>
+
+/** Conteo físico de un sitio con el celular. Las diferencias contra el sistema quedan como ajustes. */
+export interface ConteoFisico {
+  id: string // UUID del celular
+  bodega: string
+  fecha: Fecha
+  /** Solo se contaron estas referencias (vacío = todo el sitio: lo que no se contó queda en 0). */
+  referencias?: string[]
+  /** true = primer conteo del sitio (carga el inventario que ya existía antes del sistema). */
+  inicial?: boolean
+  /** Por SKU: lo que decía el sistema al contar y lo contado. */
+  lineas: (Omit<LineaSku, 'cantidad'> & { sistema: number; contado: number })[]
+  registradoPor: string
+  creadoEn: FechaHora
+  sincronizadoEn?: FechaHora
+}
+
+export type NuevoConteo = Omit<ConteoFisico, 'sincronizadoEn'>
+
+export type TipoMovProducto =
+  | 'INVENTARIO_INICIAL' // primer conteo del sitio (+)
+  | 'AJUSTE' // diferencia de un conteo (+ o −)
+  | 'TRASLADO_SALIDA' // sale del origen al enviar (−)
+  | 'TRASLADO_ENTRADA' // entra al destino al recibir (+)
+
+/**
+ * Kardex de producto terminado (aparte de ingresos y ventas, que ya tienen su documento). Lo crea el Repo al
+ * registrar conteos y traslados; la UI no lo escribe directo.
+ */
+export interface MovimientoProducto extends LineaSku {
+  id: string
+  fecha: Fecha
+  tipo: TipoMovProducto
+  bodega: string
+  /** `cantidad` (de LineaSku) va con signo: + entra, − sale. */
+  trasladoId?: string
+  conteoId?: string
+  registradoPor: string
+  creadoEn: FechaHora
+}
+
+/** Cómo va la cola de documentos hechos sin internet (solo en la nube; en modo local siempre 0 pendientes). */
+export interface EstadoSync {
+  enLinea: boolean
+  pendientes: number
+  ultimoSync?: FechaHora
+  /** Último error al sincronizar (ej. un documento que la nube rechazó: queda en la cola para revisar). */
+  error?: string
+}

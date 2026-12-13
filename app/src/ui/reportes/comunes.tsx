@@ -16,7 +16,7 @@ export function Estado({ titulo, error }: { titulo: string; error: string | null
 /** Aviso cuando un cálculo no se pudo hacer (por ejemplo, porque aún está en construcción). */
 export function AvisoCalculo({ error }: { error: string | null }) {
   if (!error) return null
-  const enConstruccion = error === 'TODO'
+  const enConstruccion = error === 'TODO' || /pendiente/i.test(error)
   return (
     <p className={s.aviso}>
       {enConstruccion

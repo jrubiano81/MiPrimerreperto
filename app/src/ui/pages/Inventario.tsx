@@ -1,12 +1,12 @@
 import { useState } from 'react'
 import { Link } from 'react-router-dom'
-import { stockProducto } from '../../domain/inventario'
 import { stockMateriales } from '../../domain/materiales'
 import type { StockMaterial, StockProducto } from '../../domain/types'
 import { money, num } from '../format'
 import { useDatos } from '../hooks'
 import { Pestanas } from '../inventario/comun'
 import { intentar } from '../inventario/util'
+import { calcularStock } from '../inventario/stock'
 import { TabInsumos } from '../inventario/TabInsumos'
 import { TabKardex } from '../inventario/TabKardex'
 import { TabProducto } from '../inventario/TabProducto'
@@ -33,7 +33,7 @@ export default function Inventario() {
   const [materiales, errMat] = intentar<StockMaterial[]>(
     () => stockMateriales(datos.maestros, datos.rollos, datos.movimientos, datos.ordenes), [])
   const [producto, errProd] = intentar<StockProducto[]>(
-    () => stockProducto(datos.ingresos, datos.ordenes, datos.maestros, datos.codigos), [])
+    () => calcularStock(datos), [])
 
   const telas = materiales.filter((x) => x.material === 'TELA')
   const insumos = materiales.filter((x) => x.material === 'INSUMO')
@@ -46,7 +46,11 @@ export default function Inventario() {
     <section className="page">
       <div className={s.cabecera}>
         <h1 style={{ margin: 0 }}>Inventario</h1>
-        <Link className="btn" to="/etiquetas">Etiquetas</Link>
+        <div className={s.acciones} style={{ margin: 0 }}>
+          <Link className="btn" to="/traslados">Traslados</Link>
+          <Link className="btn" to="/conteo">Conteo</Link>
+          <Link className="btn" to="/etiquetas">Etiquetas</Link>
+        </div>
       </div>
       <div className={s.resumen}>
         <div className={s.dato}><small>Telas</small><b>{money(valorTelas)}</b></div>
@@ -58,7 +62,7 @@ export default function Inventario() {
         >
           <small style={{ color: 'inherit' }}>Alertas de stock</small><b>{num(alertas)}</b>
         </button>
-        <div className={s.dato}><small>Prendas 1ra en bodega</small><b>{num(prendas)}</b></div>
+        <div className={s.dato}><small>Prendas 1ra (todos los sitios)</small><b>{num(prendas)}</b></div>
       </div>
       {errMat && <p className="err">No se pudo calcular el stock de telas e insumos: {errMat}</p>}
 

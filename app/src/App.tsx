@@ -1,6 +1,9 @@
 import { lazy, Suspense } from 'react'
 import { BrowserRouter, NavLink, Route, Routes } from 'react-router-dom'
 import Pendiente from './ui/pages/Pendiente'
+import EstadoSync from './ui/components/EstadoSync'
+import Entrar, { UsuarioEncabezado } from './ui/components/Entrar'
+import { useSesion } from './ui/hooks'
 
 /*
  * Rutas y dueños (cada agente solo edita SUS páginas; este archivo lo edita el director):
@@ -18,6 +21,14 @@ import Pendiente from './ui/pages/Pendiente'
  *  /inventario            Telas, insumos, producto term. → ui/pages/Inventario.tsx     (inventario)
  *  /etiquetas             Etiquetas con código de barras→ ui/pages/Etiquetas.tsx      (inventario)
  *                         (?ingreso=<id> | ?lote=<id> | ?rollos=<id,id> | ?skus=SKU:cantidad,SKU:cantidad)
+ *  — Punto de venta (v4) —
+ *  /vender                Caja: escanear, precio mayor/detal, pagos, recibo → ui/pages/Vender.tsx  (pos)
+ *                         (?cambio=<ventaId> abre un cambio/devolución de esa venta)
+ *  /ventas                Ventas del día/rango, detalle, anular, cambios  → ui/pages/Ventas.tsx   (pos)
+ *  /clientes              Clientes, crédito, cartera y abonos            → ui/pages/Clientes.tsx  (pos)
+ *  /caja                  Escoger caja del celular, base, gastos, cierre → ui/pages/Caja.tsx      (pos)
+ *  /traslados             Bodega ↔ puestos con escaneo, recibir          → ui/pages/Traslados.tsx (inventario)
+ *  /conteo                Conteo físico con el celular / inventario inicial → ui/pages/Conteo.tsx (inventario)
  */
 const p = (f: () => Promise<{ default: React.ComponentType }>) => lazy(f)
 const paginas = import.meta.glob('./ui/pages/*.tsx')
@@ -28,17 +39,24 @@ const pagina = (nombre: string, titulo: string) => {
 }
 
 const MENU: [string, string][] = [
+  ['/vender', 'Vender'], ['/ventas', 'Ventas'], ['/clientes', 'Clientes'], ['/caja', 'Caja'],
   ['/', 'Tablero'], ['/cortes', 'Cortes'], ['/satelites', 'Satélites'], ['/reportes', 'Reportes'],
-  ['/inventario', 'Inventario'], ['/etiquetas', 'Etiquetas'], ['/pagos', 'Pagos'], ['/referencias', 'Referencias'],
+  ['/inventario', 'Inventario'], ['/etiquetas', 'Etiquetas'], ['/traslados', 'Traslados'], ['/conteo', 'Conteo'], ['/pagos', 'Pagos'], ['/referencias', 'Referencias'],
   ['/maestros', 'Maestros'],
 ]
 
 export default function App() {
+  const sesion = useSesion()
+  // En la nube hay que entrar con usuario (y tener rol). En modo local no hay usuarios.
+  if (sesion.cargando) return <p className="muted" style={{ padding: 16 }}>Cargando…</p>
+  if (sesion.modo === 'nube' && !sesion.usuario?.rol) return <Entrar sesion={sesion} />
   return (
     <BrowserRouter>
       <div className="app">
         <header className="top">
-          <div className="brand">DF<small>Producción</small></div>
+          <div className="brand">DF<small>ERP</small></div>
+          <EstadoSync />
+          <UsuarioEncabezado sesion={sesion} />
           <nav>{MENU.map(([to, t]) => <NavLink key={to} to={to} end={to === '/'}>{t}</NavLink>)}</nav>
         </header>
         <main>
@@ -57,6 +75,12 @@ export default function App() {
               <Route path="/referencias" element={pagina('Referencias', 'Referencias')} />
               <Route path="/inventario" element={pagina('Inventario', 'Inventario')} />
               <Route path="/etiquetas" element={pagina('Etiquetas', 'Etiquetas')} />
+              <Route path="/vender" element={pagina('Vender', 'Vender')} />
+              <Route path="/ventas" element={pagina('Ventas', 'Ventas')} />
+              <Route path="/clientes" element={pagina('Clientes', 'Clientes y cartera')} />
+              <Route path="/caja" element={pagina('Caja', 'Caja')} />
+              <Route path="/traslados" element={pagina('Traslados', 'Traslados')} />
+              <Route path="/conteo" element={pagina('Conteo', 'Conteo físico')} />
               <Route path="*" element={<Pendiente titulo="No encontrado" />} />
             </Routes>
           </Suspense>

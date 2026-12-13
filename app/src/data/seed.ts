@@ -1,4 +1,6 @@
+import { resumenCaja } from '../domain/caja'
 import type {
+  Caja, Cliente, ConteoFisico, LineaSku, LineaVenta, NuevaVenta, PagoVenta, Talla, Venta,
   Curva, DestinoCalidad, Fecha, Insumo, InsumoEntregado, LineaCalidad, LineaFicha, LineaIngreso, LineaRemision, Maestros, MotivoRechazo, NuevoRollo, OrdenCorte, Proceso, Referencia, RolloTela, Tela, Tercero, Tono,
 } from '../domain/types'
 import type { Repo } from './repo'
@@ -184,6 +186,15 @@ export const REFERENCIAS_INICIALES: Referencia[] = [
   ref('CH', 'CP', 'Chaqueta Pretinas', T_CHAQUETA, 39000, 109990, 0.9),
 ]
 
+// ---------------------------------------------------------------- Cajas del punto de venta (v4)
+
+/** Un celular que vende = una caja. El prefijo va en el número de las ventas (M1-0001) y traslados (BD-T001). */
+export const CAJAS_INICIALES: Caja[] = [
+  { prefijo: 'M1', bodega: 'MADRUGON-1', nombre: 'Puesto 1', activo: true },
+  { prefijo: 'M2', bodega: 'MADRUGON-2', nombre: 'Puesto 2', activo: true },
+  { prefijo: 'BD', bodega: 'BODEGA', nombre: 'Bodega', activo: true },
+]
+
 /** Copia nueva (sin referencias compartidas) de los maestros iniciales. */
 export function maestrosIniciales(): Maestros {
   return structuredClone({
@@ -192,6 +203,7 @@ export function maestrosIniciales(): Maestros {
     tonos: TONOS_INICIALES,
     telas: TELAS_INICIALES,
     insumos: INSUMOS_INICIALES,
+    cajas: CAJAS_INICIALES,
   })
 }
 
@@ -431,6 +443,8 @@ export async function datosDeEjemplo(repo: Repo): Promise<string[]> {
       avisos.push(`${codigo}: ${e instanceof Error ? e.message : String(e)}`)
     }
   }
+
+  avisos.push(...await puntoDeVentaDeEjemplo(repo, maestros))
   return avisos
 }
 
@@ -645,4 +659,238 @@ function diasDesdeCorte(o: OrdenCorte): number {
 
 function sumar(f: Fecha, dias: number): Fecha {
   return new Date(Date.parse(f) + dias * 86_400_000).toISOString().slice(0, 10)
+}
+
+// ---------------------------------------------------------------------------------------------
+// Punto de venta de ejemplo (v4): clientes, inventario inicial de los puestos, traslados, ventas, cartera y caja.
+// Todo pasa por el repo (con sus validaciones). Los teléfonos son de mentira (300 000 0001…).
+// ---------------------------------------------------------------------------------------------
+
+/** Ids fijos de los clientes de ejemplo (formato UUID, como los crea la caja). */
+const CLI = {
+  sofia: 'c1e00000-0000-4000-8000-000000000001',
+  boutique: 'c1e00000-0000-4000-8000-000000000002',
+  pasto: 'c1e00000-0000-4000-8000-000000000003',
+  laura: 'c1e00000-0000-4000-8000-000000000004',
+  carlos: 'c1e00000-0000-4000-8000-000000000005',
+}
+
+const CLIENTES_EJEMPLO: Omit<Cliente, 'creadoEn'>[] = [
+  {
+    id: CLI.sofia, nombre: 'Variedades Sofía (ejemplo)', telefono: '3000000001', tipo: 'MAYORISTA', ciudad: 'Cali',
+    documento: '900000001', credito: { cupo: 1_500_000, plazoDias: 30 }, activo: true,
+    notas: 'Cliente de ejemplo. Compra cada semana en el Madrugón.',
+  },
+  {
+    id: CLI.boutique, nombre: 'Boutique La Esquina (ejemplo)', telefono: '3000000002', tipo: 'MAYORISTA', ciudad: 'Medellín',
+    documento: '900000002', credito: { cupo: 800_000, plazoDias: 15 }, activo: true, notas: 'Cliente de ejemplo.',
+  },
+  {
+    id: CLI.pasto, nombre: 'Jeans del Sur (ejemplo)', telefono: '3000000003', tipo: 'MAYORISTA', ciudad: 'Pasto',
+    activo: true, notas: 'Cliente de ejemplo. Paga de contado (sin crédito).',
+  },
+  { id: CLI.laura, nombre: 'Laura Gómez (ejemplo)', telefono: '3000000004', tipo: 'DETAL', ciudad: 'Bogotá', activo: true },
+  { id: CLI.carlos, nombre: 'Carlos Rincón (ejemplo)', telefono: '3000000005', tipo: 'DETAL', ciudad: 'Bogotá', activo: true },
+]
+
+/** Hora ISO de una fecha 'YYYY-MM-DD' a las hh:mm de Colombia (nunca en el futuro). */
+function hora(fecha: Fecha, hh: number, mm = 0): string {
+  const t = Date.parse(`${fecha}T${String(hh).padStart(2, '0')}:${String(mm).padStart(2, '0')}:00-05:00`)
+  return new Date(Math.min(t, Date.now())).toISOString()
+}
+
+/** Prenda de primera por SKU del catálogo (categoría-ref-talla-tono). */
+function prendaSku(maestros: Maestros, refCod: string, talla: Talla, tono: string): Omit<LineaSku, 'cantidad'> {
+  const r = maestros.referencias.find((x) => x.cod === refCod)
+  return { sku: `${r?.categoria ?? 'PT'}-${refCod}-${talla}-${tono}`, referenciaCod: refCod, talla, tono, calidad: 'PRIMERA' }
+}
+
+/** Línea de venta a precio de lista (mayor o detal). `precio` permite una rebaja. */
+function lv(
+  maestros: Maestros, refCod: string, talla: Talla, tono: string, cantidad: number, tipo: 'MAYOR' | 'DETAL',
+  extra: Partial<LineaVenta> = {},
+): LineaVenta {
+  const r = maestros.referencias.find((x) => x.cod === refCod)
+  const lista = (tipo === 'MAYOR' ? r?.precioMayor : r?.precioDetal) ?? 0
+  return { ...prendaSku(maestros, refCod, talla, tono), cantidad, precioLista: lista, precio: lista, ...extra }
+}
+
+/** Varias líneas de una referencia y un tono: [talla, cantidad][]. */
+function lvs(maestros: Maestros, refCod: string, tono: string, tallas: [Talla, number][], tipo: 'MAYOR' | 'DETAL'): LineaVenta[] {
+  return tallas.map(([t, q]) => lv(maestros, refCod, t, tono, q, tipo))
+}
+
+/** Líneas de conteo (todo contado; el sistema en 0 porque los puestos arrancan sin inventario cargado). */
+function lineasConteoEjemplo(maestros: Maestros, grupos: [refCod: string, tonos: string[], cantidades: number[]][]): ConteoFisico['lineas'] {
+  const out: ConteoFisico['lineas'] = []
+  for (const [refCod, tonos, cantidades] of grupos) {
+    const r = maestros.referencias.find((x) => x.cod === refCod)
+    if (!r) continue
+    for (const tono of tonos) {
+      r.tallas.forEach((t, i) => {
+        const q = cantidades[i] ?? 0
+        if (q > 0) out.push({ ...prendaSku(maestros, refCod, t, tono), sistema: 0, contado: q })
+      })
+    }
+  }
+  return out
+}
+
+/** Líneas de traslado: [refCod, talla, tono, cantidad][]. */
+function lineasSku(maestros: Maestros, xs: [string, Talla, string, number][]): LineaSku[] {
+  return xs.map(([r, t, tono, q]) => ({ ...prendaSku(maestros, r, t, tono), cantidad: q }))
+}
+
+const PUESTO_1 = 'Andrea (ejemplo)'
+const PUESTO_2 = 'Yeison (ejemplo)'
+const EN_BODEGA = 'Bodega (ejemplo)'
+
+async function puntoDeVentaDeEjemplo(repo: Repo, maestros: Maestros): Promise<string[]> {
+  const avisos: string[] = []
+  const paso = async (nombre: string, f: () => Promise<unknown>) => {
+    try { await f() } catch (e) { avisos.push(`${nombre}: ${e instanceof Error ? e.message : String(e)}`) }
+  }
+  const id = () => crypto.randomUUID()
+
+  // Clientes (3 mayoristas, 2 con crédito; 2 al detal).
+  for (const c of CLIENTES_EJEMPLO) {
+    await paso(`Cliente ${c.nombre}`, () => repo.guardarCliente({ ...c, creadoEn: hora(hace(30), 9) }))
+  }
+
+  // Inventario inicial de los puestos: el primer conteo carga lo que ya había antes del sistema.
+  const conteos: [string, [string, string[], number[]][]][] = [
+    ['MADRUGON-1', [
+      ['SK', ['NG', 'MO', 'IN'], [3, 5, 7, 8, 7, 5, 3, 2]],
+      ['CF', ['ME', 'NG'], [4, 6, 6, 4]],
+      ['PL', ['IN'], [3, 4, 5, 5, 4, 3]],
+      ['BC', ['MO'], [3, 4, 5, 5, 4, 3]],
+      ['FL', ['MO'], [3, 4, 4, 3, 2]],
+    ]],
+    ['MADRUGON-2', [
+      ['WL', ['NG', 'GR'], [3, 4, 5, 5, 4, 3]],
+      ['AC', ['IN', 'ME'], [2, 4, 5, 6, 5, 4, 2, 2]],
+      ['BR', ['MO', 'ME'], [3, 4, 5, 5, 4, 3]],
+      ['SK', ['NG'], [3, 5, 7, 8, 7, 5, 3, 2]],
+      ['SF', ['ME'], [2, 3, 4, 4, 3, 2]],
+      ['FC', ['MC'], [2, 3, 3, 3, 2]],
+    ]],
+  ]
+  for (const [bodega, grupos] of conteos) {
+    await paso(`Conteo inicial ${bodega}`, () => repo.registrarConteo({
+      id: id(), bodega, fecha: hace(10), inicial: true, lineas: lineasConteoEjemplo(maestros, grupos),
+      registradoPor: bodega === 'MADRUGON-1' ? PUESTO_1 : PUESTO_2, creadoEn: hora(hace(10), 15),
+    }))
+  }
+
+  // Traslados de bodega: uno ya recibido completo en el Puesto 1 y otro en camino al Puesto 2.
+  await paso('Traslado BD-T001', async () => {
+    const lineas = lineasSku(maestros, [
+      ['FL', '06', 'MC', 3], ['FL', '08', 'MC', 3], ['FL', '10', 'MC', 3], ['FL', '12', 'MC', 3], ['FL', '14', 'MC', 3],
+      ['BR', '08', 'ME', 2], ['BR', '10', 'ME', 2], ['BR', '12', 'ME', 2], ['BR', '14', 'ME', 2],
+    ])
+    const t = await repo.crearTraslado({
+      id: id(), codigo: 'BD-T001', cajaPrefijo: 'BD', consecutivo: 1, fecha: hace(6), origen: 'BODEGA',
+      destino: 'MADRUGON-1', lineas, enviadoPor: EN_BODEGA, creadoEn: hora(hace(6), 16),
+      observaciones: 'Reposición de faldas largas y bota recta para el Puesto 1.',
+    })
+    await repo.recibirTraslado(t.id, lineas, PUESTO_1)
+  })
+  await paso('Traslado BD-T002', () => repo.crearTraslado({
+    id: id(), codigo: 'BD-T002', cajaPrefijo: 'BD', consecutivo: 2, fecha: hace(0), origen: 'BODEGA',
+    destino: 'MADRUGON-2', enviadoPor: EN_BODEGA, creadoEn: hora(hace(0), 4, 30),
+    lineas: lineasSku(maestros, [
+      ['FL', '08', 'MO', 4], ['FL', '10', 'MO', 4], ['FL', '12', 'MO', 4], ['BR', '10', 'MO', 3], ['BR', '12', 'MO', 3],
+    ]),
+  }))
+
+  // Ventas de los últimos días en los dos puestos.
+  const nuevas: Venta[] = []
+  const vender = async (
+    caja: 'M1' | 'M2', consecutivo: number, diasAtras: number, hh: number, tipoPrecio: 'MAYOR' | 'DETAL',
+    lineas: LineaVenta[], pagos: PagoVenta[] | 'EFECTIVO' | 'NEQUI' | 'DAVIPLATA' | 'LLAVE' | 'CREDITO',
+    extra: Partial<NuevaVenta> = {},
+  ) => {
+    const codigo = `${caja}-${String(consecutivo).padStart(4, '0')}`
+    const total = lineas.reduce((t, l) => t + l.cantidad * l.precio, 0)
+    const ps: PagoVenta[] = typeof pagos === 'string' ? (total !== 0 ? [{ medio: pagos, valor: total }] : []) : pagos
+    await paso(`Venta ${codigo}`, async () => {
+      nuevas.push(await repo.registrarVenta({
+        id: id(), codigo, cajaPrefijo: caja, consecutivo, bodega: caja === 'M1' ? 'MADRUGON-1' : 'MADRUGON-2',
+        fecha: hace(diasAtras), tipoPrecio, lineas, pagos: ps, total, vendedor: caja === 'M1' ? PUESTO_1 : PUESTO_2,
+        creadoEn: hora(hace(diasAtras), hh, 10 + consecutivo), ...extra,
+      }))
+    })
+  }
+  const M = maestros
+
+  // Puesto 1
+  await vender('M1', 1, 4, 5, 'DETAL', [lv(M, 'SK', '10', 'NG', 1, 'DETAL')], 'EFECTIVO',
+    { clienteId: CLI.laura, efectivoRecibido: 110_000 })
+  await vender('M1', 2, 4, 6, 'MAYOR', [
+    ...lvs(M, 'SK', 'NG', [['08', 2], ['10', 2], ['12', 2], ['14', 2]], 'MAYOR'),
+    ...lvs(M, 'SK', 'MO', [['10', 2], ['12', 2]], 'MAYOR'),
+  ], [{ medio: 'EFECTIVO', valor: 104_000 }, { medio: 'CREDITO', valor: 400_000 }],
+  { clienteId: CLI.sofia, efectivoRecibido: 104_000, observaciones: 'Abona $104.000 y el resto a crédito (30 días).' })
+  await vender('M1', 3, 3, 6, 'MAYOR', lvs(M, 'CF', 'ME', [['S', 1], ['M', 1], ['L', 1], ['XL', 1]], 'MAYOR'),
+    [{ medio: 'NEQUI', valor: 156_000, referencia: '4821' }], { observaciones: 'Una curva de chaqueta: precio por mayor.' })
+  const origen = nuevas.find((v) => v.codigo === 'M1-0001')
+  await vender('M1', 4, 2, 7, 'DETAL', [
+    lv(M, 'SK', '10', 'NG', -1, 'DETAL', { reingresa: true, motivoDevolucion: 'Talla' }),
+    lv(M, 'SK', '12', 'NG', 1, 'DETAL'),
+  ], [], { clienteId: CLI.laura, ventaOrigenId: origen?.id, observaciones: 'Cambio de talla: le quedó pequeño el 10.' })
+  await vender('M1', 5, 1, 6, 'DETAL', lvs(M, 'PL', 'IN', [['08', 1], ['10', 1]], 'DETAL'),
+    [{ medio: 'NEQUI', valor: 150_000, referencia: '7730' }, { medio: 'EFECTIVO', valor: 99_980 }],
+    { efectivoRecibido: 100_000 })
+  await vender('M1', 6, 0, 5, 'DETAL', [lv(M, 'BC', '08', 'MO', 1, 'DETAL', { precio: 100_000 })], 'EFECTIVO',
+    { observaciones: 'Rebaja autorizada por Julián.' })
+  await vender('M1', 7, 0, 6, 'MAYOR', [
+    ...lvs(M, 'FL', 'MO', [['08', 1], ['10', 2], ['12', 1]], 'MAYOR'),
+    ...lvs(M, 'FL', 'MC', [['10', 1], ['12', 1]], 'MAYOR'),
+  ], [{ medio: 'LLAVE', valor: 276_000, referencia: 'Bre-B 0912' }], { clienteId: CLI.pasto })
+
+  // Puesto 2
+  await vender('M2', 1, 3, 5, 'MAYOR', [
+    ...lvs(M, 'WL', 'NG', [['08', 1], ['10', 1], ['12', 1], ['14', 1]], 'MAYOR'),
+    ...lvs(M, 'WL', 'GR', [['08', 1], ['10', 1], ['12', 1], ['14', 1]], 'MAYOR'),
+  ], 'CREDITO', { clienteId: CLI.boutique, observaciones: 'A crédito, 15 días.' })
+  await vender('M2', 2, 2, 7, 'DETAL', [lv(M, 'AC', '12', 'IN', 1, 'DETAL')],
+    [{ medio: 'DAVIPLATA', valor: 104_990, referencia: '3318' }], { clienteId: CLI.carlos })
+  await vender('M2', 3, 1, 6, 'MAYOR', [
+    ...lvs(M, 'BR', 'MO', [['08', 1], ['10', 2]], 'MAYOR'),
+    ...lvs(M, 'BR', 'ME', [['10', 1], ['12', 1]], 'MAYOR'),
+  ], 'EFECTIVO', { efectivoRecibido: 250_000 })
+  await vender('M2', 4, 0, 6, 'DETAL', [lv(M, 'SF', '10', 'ME', 1, 'DETAL'), lv(M, 'FC', '10', 'MC', 1, 'DETAL')],
+    'EFECTIVO', { efectivoRecibido: 150_000 })
+
+  // Cartera: Variedades Sofía abona en el Puesto 1.
+  await paso('Abono', () => repo.registrarAbono({
+    id: id(), clienteId: CLI.sofia, fecha: hace(1), valor: 200_000, medio: 'EFECTIVO', cajaPrefijo: 'M1',
+    observaciones: 'Abono a la venta M1-0002.', registradoPor: PUESTO_1, creadoEn: hora(hace(1), 8),
+  }))
+
+  // Caja del Puesto 1: base y gasto de ayer y de hoy; ayer quedó cerrada.
+  const movCaja = async (diasAtras: number, tipo: 'BASE' | 'GASTO', valor: number, concepto: string, hh: number) =>
+    paso(`Caja M1 ${tipo}`, () => repo.registrarMovimientoCaja({
+      id: id(), cajaPrefijo: 'M1', fecha: hace(diasAtras), tipo, valor, concepto, registradoPor: PUESTO_1,
+      creadoEn: hora(hace(diasAtras), hh),
+    }))
+  await movCaja(1, 'BASE', 150_000, 'Base del día', 4)
+  await movCaja(1, 'GASTO', 12_000, 'Bolsas', 7)
+  await movCaja(0, 'BASE', 200_000, 'Base del día', 4)
+  await movCaja(0, 'GASTO', 18_000, 'Almuerzo', 9)
+
+  await paso('Cierre de caja M1', async () => {
+    const ayer = hace(1)
+    const [ventas, abonos, movimientos] = await Promise.all([
+      repo.listarVentas({ cajaPrefijo: 'M1' }), repo.listarAbonos(), repo.listarMovimientosCaja({ cajaPrefijo: 'M1' }),
+    ])
+    const resumen = resumenCaja('M1', ayer, ventas, abonos, movimientos)
+    const efectivoContado = resumen.efectivoEsperado - 2_000
+    await repo.registrarCierreCaja({
+      id: id(), cajaPrefijo: 'M1', fecha: ayer, resumen, efectivoContado, diferencia: efectivoContado - resumen.efectivoEsperado,
+      observaciones: 'Faltaron $2.000 (vueltas mal dadas).', cerradoPor: PUESTO_1, creadoEn: hora(ayer, 11),
+    })
+  })
+
+  return avisos
 }

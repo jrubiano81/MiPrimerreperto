@@ -1,6 +1,6 @@
 import { useState, type FormEvent } from 'react'
 import { validarPrefijo } from '../../domain/consecutivo'
-import type { Insumo, Proceso, Tela, Tercero, TipoInsumo, TipoTercero, Tono } from '../../domain/types'
+import { BODEGAS, type Caja, type Insumo, type Proceso, type Tela, type Tercero, type TipoInsumo, type TipoTercero, type Tono } from '../../domain/types'
 import type { Datos } from '../hooks'
 import { NOMBRE_PROCESO, NOMBRE_TIPO_INSUMO } from '../format'
 import { dec, leerEntero, leerNumero, PROCESOS_DE_TIPO, siguienteCodigo, str, ultimoCodigo, useGuardar } from './util'
@@ -283,6 +283,61 @@ export function FormInsumo(props: { datos: Datos; insumo?: Insumo; onListo: () =
       <p className="muted" style={{ fontSize: 14 }}>
         Confección: va al satélite con el corte (cremallera, etiqueta, garra). Acabados: va al taller de acabados (botón, cartón).
       </p>
+      <Pie error={error} guardando={guardando} onCancelar={onListo} />
+    </form>
+  )
+}
+
+// ---------------------------------------------------------------- Cajas del punto de venta (v4)
+
+export function FormCaja(props: { datos: Datos; caja?: Caja; onListo: () => void }) {
+  const { datos, caja: c, onListo } = props
+  const cajas = datos.maestros.cajas ?? []
+  const tieneDocs = !!c && (datos.ventas.some((v) => v.cajaPrefijo === c.prefijo) || datos.traslados.some((t) => t.cajaPrefijo === c.prefijo))
+  const [prefijo, setPrefijo] = useState(c?.prefijo ?? '')
+  const [bodega, setBodega] = useState(c?.bodega ?? BODEGAS[1].id)
+  const [nombre, setNombre] = useState(c?.nombre ?? '')
+  const [activo, setActivo] = useState(c?.activo ?? true)
+  const { error, setError, guardando, guardar } = useGuardar(onListo)
+  const p = prefijo.trim().toUpperCase()
+
+  const enviar = (e: FormEvent) => {
+    e.preventDefault()
+    if (!c && cajas.some((x) => x.prefijo === p)) {
+      setError(`Ya existe la caja ${p}. Edítala en la lista.`)
+      return
+    }
+    void guardar(() => datos.repo.guardarCaja({ ...(c ?? {}), prefijo: p, bodega, nombre: nombre.trim(), activo }))
+  }
+
+  return (
+    <form className="panel" onSubmit={enviar}>
+      <h3 style={{ marginTop: 0 }}>{c ? `Editar caja ${c.prefijo}` : 'Nueva caja'}</h3>
+      <div className={s.grid2}>
+        <label>
+          Prefijo
+          <input
+            value={prefijo} maxLength={4} autoCapitalize="characters" disabled={!!c} placeholder="M1"
+            onChange={(e) => setPrefijo(e.target.value.toUpperCase().replace(/[^A-Z0-9]/g, ''))}
+          />
+        </label>
+        <label>
+          Sitio
+          <select value={bodega} disabled={tieneDocs} onChange={(e) => setBodega(e.target.value)}>
+            {BODEGAS.map((b) => <option key={b.id} value={b.id}>{b.nombre}</option>)}
+          </select>
+        </label>
+        <label style={{ gridColumn: '1 / -1' }}>
+          Nombre
+          <input value={nombre} onChange={(e) => setNombre(e.target.value)} placeholder="Puesto 1 · celular de Andrea" required />
+        </label>
+        <label className={s.check}>
+          <input type="checkbox" checked={activo} onChange={(e) => setActivo(e.target.checked)} /> Activa (puede vender)
+        </label>
+      </div>
+      {!c && p && <p className="muted">Las ventas de esta caja saldrán como <b className="codigo">{p}-0001</b>, <b className="codigo">{p}-0002</b>…</p>}
+      {c && <p className="muted" style={{ fontSize: 14 }}>El prefijo no se cambia: ya está en el número de las ventas y traslados.</p>}
+      {tieneDocs && <p className="muted" style={{ fontSize: 14 }}>El sitio no se cambia porque la caja ya tiene ventas o traslados. Para otro sitio crea otra caja.</p>}
       <Pie error={error} guardando={guardando} onCancelar={onListo} />
     </form>
   )

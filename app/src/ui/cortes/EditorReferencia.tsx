@@ -27,6 +27,7 @@ export default function EditorReferencia(props: { datos: Datos; referencia?: Ref
   const [tallasTxt, setTallasTxt] = useState(r?.tallas.join(', ') ?? '06, 08, 10, 12, 14, 16')
   const [mayor, setMayor] = useState(str(r?.precioMayor))
   const [detal, setDetal] = useState(str(r?.precioDetal))
+  const [segunda, setSegunda] = useState(str(r?.precioSegunda))
   const [consumo, setConsumo] = useState(dec(r?.consumoTelaM))
   const [anchoConsumo, setAnchoConsumo] = useState(dec(r?.anchoConsumoM))
   const [activo, setActivo] = useState(r?.activo ?? true)
@@ -64,6 +65,7 @@ export default function EditorReferencia(props: { datos: Datos; referencia?: Ref
       tallas,
       precioMayor: leerEntero(mayor) ?? 0,
       precioDetal: leerEntero(detal) ?? 0,
+      precioSegunda: leerEntero(segunda),
       consumoTelaM: leerNumero(consumo),
       anchoConsumoM: leerNumero(anchoConsumo),
       telaIds: telaIds.length ? telaIds : undefined,
@@ -116,6 +118,11 @@ export default function EditorReferencia(props: { datos: Datos; referencia?: Ref
         <label>Tallas (separadas por coma)<input value={tallasTxt} onChange={(e) => setTallasTxt(e.target.value)} /></label>
         <label>Precio mayor ($)<input inputMode="numeric" value={mayor} onChange={(e) => setMayor(e.target.value)} /></label>
         <label>Precio detal ($)<input inputMode="numeric" value={detal} onChange={(e) => setDetal(e.target.value)} /></label>
+        <label>
+          Precio de segunda ($, opcional)
+          <input inputMode="numeric" value={segunda} onChange={(e) => setSegunda(e.target.value)} placeholder="Vacío = precio por mayor" />
+          <span className="muted" style={{ fontSize: 13, fontWeight: 'normal' }}>Si lo dejas vacío, la segunda se vende a precio por mayor.</span>
+        </label>
         <label>Consumo de tela (m por prenda)<input inputMode="decimal" value={consumo} onChange={(e) => setConsumo(e.target.value)} placeholder="1,14" /></label>
         <label>
           Ancho con que se midió el consumo (m)

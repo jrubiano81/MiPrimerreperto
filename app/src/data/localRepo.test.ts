@@ -3,7 +3,10 @@ import { beforeEach, describe, expect, it } from 'vitest'
 import { balanceLote } from '../domain/balance'
 import { saldoRollos, stockMateriales } from '../domain/materiales'
 import { CODIGOS_CATALOGO } from './codigosCatalogo'
-import { DIAS_ARREGLO, type NuevaInspeccion, type NuevaOrdenCorte, type NuevoRollo } from '../domain/types'
+import { stockProducto } from '../domain/inventario'
+import {
+  DIAS_ARREGLO, type LineaSku, type LineaVenta, type NuevaInspeccion, type NuevaOrdenCorte, type NuevaVenta, type NuevoRollo,
+} from '../domain/types'
 import { CLAVE_LOCAL, LocalRepo } from './localRepo'
 import { RepoError } from './repo'
 
@@ -418,5 +421,244 @@ describe('LocalRepo', () => {
     ])
     expect((await repo.asignarCodigosBarras(['PT-ZZ-08-NG']))[0].codigo).toBe('77000001058')
     expect(await repo.listarCodigosBarras()).toHaveLength(CODIGOS_CATALOGO.length + 2)
+  })
+})
+
+
+// ---------------------------------------------------------------- Punto de venta (v4)
+
+const uid = () => crypto.randomUUID()
+
+const linea = (talla: string, tono: string, cantidad: number, precio = 104990, extra: Partial<LineaVenta> = {}): LineaVenta => ({
+  sku: `PT-SK-${talla}-${tono}`, referenciaCod: 'SK', talla, tono, calidad: 'PRIMERA', cantidad, precioLista: precio, precio, ...extra,
+})
+
+const prendaSku = (talla: string, tono: string, cantidad: number): LineaSku => ({
+  sku: `PT-SK-${talla}-${tono}`, referenciaCod: 'SK', talla, tono, calidad: 'PRIMERA', cantidad,
+})
+
+let consecutivoM1 = 0
+function venta(lineas: LineaVenta[], extra: Partial<NuevaVenta> = {}): NuevaVenta {
+  consecutivoM1++
+  const total = lineas.reduce((t, l) => t + l.cantidad * l.precio, 0)
+  return {
+    id: uid(), codigo: `M1-${String(consecutivoM1).padStart(4, '0')}`, cajaPrefijo: 'M1', consecutivo: consecutivoM1,
+    bodega: 'MADRUGON-1', fecha: hoy(), tipoPrecio: 'DETAL', lineas,
+    pagos: total ? [{ medio: 'EFECTIVO', valor: total }] : [], total, vendedor: 'Andrea', creadoEn: new Date().toISOString(),
+    ...extra,
+  }
+}
+
+/** Stock de un SKU en un sitio con todo lo del repo. */
+async function stockDe(repo: LocalRepo, sku: string, bodega: string): Promise<number> {
+  const s = stockProducto(
+    await repo.listarIngresos(), await repo.listarOrdenesCorte({ incluirAnuladas: true }), await repo.getMaestros(),
+    await repo.listarCodigosBarras(), await repo.listarVentas(), await repo.listarMovimientosProducto(),
+  )
+  return s.find((x) => x.sku === sku && x.bodega === bodega)?.cantidad ?? 0
+}
+
+/** Conteo inicial del Puesto 1: 10 de SK-10-NG y 6 de SK-12-NG. */
+async function inventarioInicialM1(repo: LocalRepo) {
+  return repo.registrarConteo({
+    id: uid(), bodega: 'MADRUGON-1', fecha: hoy(), inicial: true, registradoPor: 'Andrea', creadoEn: new Date().toISOString(),
+    lineas: [
+      { ...prendaSku('10', 'NG', 0), sistema: 0, contado: 10 },
+      { ...prendaSku('12', 'NG', 0), sistema: 0, contado: 6 },
+      { ...prendaSku('14', 'NG', 0), sistema: 0, contado: 0 },
+    ],
+  })
+}
+
+describe('LocalRepo · punto de venta', () => {
+  beforeEach(() => { localStorage.clear(); consecutivoM1 = 0 })
+
+  it('trae las cajas M1, M2 y BD y guarda una caja nueva validando el prefijo', async () => {
+    const repo = new LocalRepo()
+    expect((await repo.getMaestros()).cajas?.map((c) => [c.prefijo, c.bodega])).toEqual([
+      ['M1', 'MADRUGON-1'], ['M2', 'MADRUGON-2'], ['BD', 'BODEGA'],
+    ])
+    await repo.guardarCaja({ prefijo: 'm1b', bodega: 'MADRUGON-1', nombre: 'Puesto 1 · segundo celular', activo: true })
+    expect((await repo.getMaestros()).cajas?.map((c) => c.prefijo)).toContain('M1B')
+    await expect(repo.guardarCaja({ prefijo: 'M-1!', bodega: 'MADRUGON-1', nombre: 'Mala', activo: true })).rejects.toBeInstanceOf(RepoError)
+  })
+
+  it('la venta es idempotente por id: guardarla dos veces no la duplica', async () => {
+    const repo = new LocalRepo()
+    const v = venta([linea('10', 'NG', 1)])
+    const a = await repo.registrarVenta(v)
+    const b = await repo.registrarVenta({ ...v })
+    expect(a.sincronizadoEn).toBeTruthy()
+    expect(b).toEqual(a)
+    expect(await repo.listarVentas()).toHaveLength(1)
+    expect(await repo.ultimosConsecutivos('M1')).toEqual({ ventas: 1, traslados: 0 })
+    // Otro id con el mismo código se rechaza.
+    await expect(repo.registrarVenta({ ...v, id: uid() })).rejects.toBeInstanceOf(RepoError)
+  })
+
+  it('la venta descuenta stock y la devolución que reingresa lo suma (la de defecto no)', async () => {
+    const repo = new LocalRepo()
+    await inventarioInicialM1(repo)
+    expect(await stockDe(repo, 'PT-SK-10-NG', 'MADRUGON-1')).toBe(10)
+    const v = await repo.registrarVenta(venta([linea('10', 'NG', 3)]))
+    expect(await stockDe(repo, 'PT-SK-10-NG', 'MADRUGON-1')).toBe(7)
+    await repo.registrarVenta(venta([
+      linea('10', 'NG', -1, 104990, { reingresa: true, motivoDevolucion: 'Talla' }),
+      linea('12', 'NG', 1),
+    ], { ventaOrigenId: v.id }))
+    expect(await stockDe(repo, 'PT-SK-10-NG', 'MADRUGON-1')).toBe(8)
+    expect(await stockDe(repo, 'PT-SK-12-NG', 'MADRUGON-1')).toBe(5)
+    await repo.registrarVenta(venta([
+      linea('10', 'NG', -1, 104990, { reingresa: false, motivoDevolucion: 'Costura', loteCodigo: 'WA001' }),
+    ], { pagos: [{ medio: 'EFECTIVO', valor: -104990 }] }))
+    expect(await stockDe(repo, 'PT-SK-10-NG', 'MADRUGON-1')).toBe(8)
+  })
+
+  it('vender sin stock no bloquea', async () => {
+    const repo = new LocalRepo()
+    await repo.registrarVenta(venta([linea('16', 'GR', 2)]))
+    expect(await stockDe(repo, 'PT-SK-16-GR', 'MADRUGON-1')).toBe(-2)
+  })
+
+  it('anular la venta devuelve la mercancía y no se anula dos veces', async () => {
+    const repo = new LocalRepo()
+    await inventarioInicialM1(repo)
+    const v = await repo.registrarVenta(venta([linea('10', 'NG', 4)]))
+    expect(await stockDe(repo, 'PT-SK-10-NG', 'MADRUGON-1')).toBe(6)
+    await expect(repo.anularVenta(v.id, '', 'Julián')).rejects.toBeInstanceOf(RepoError)
+    const an = await repo.anularVenta(v.id, 'Se registró dos veces', 'Julián')
+    expect(an.anulada).toMatchObject({ motivo: 'Se registró dos veces', por: 'Julián' })
+    expect(await stockDe(repo, 'PT-SK-10-NG', 'MADRUGON-1')).toBe(10)
+    await expect(repo.anularVenta(v.id, 'Otra vez', 'Julián')).rejects.toBeInstanceOf(RepoError)
+  })
+
+  it('el crédito solo va a clientes autorizados y dentro del cupo; el abono baja la deuda', async () => {
+    const repo = new LocalRepo()
+    const cli = await repo.guardarCliente({
+      id: uid(), nombre: 'Mayorista de prueba', telefono: '3000000009', tipo: 'MAYORISTA',
+      credito: { cupo: 500_000, plazoDias: 30 }, activo: true, creadoEn: new Date().toISOString(),
+    })
+    expect(cli.telefono).toBe('573000000009')
+    const sinCredito = await repo.guardarCliente({
+      id: uid(), nombre: 'Sin crédito', tipo: 'MAYORISTA', activo: true, creadoEn: new Date().toISOString(),
+    })
+    const mayor = (q: number) => [linea('10', 'NG', q, 42000)]
+    const fiar = (clienteId: string, q: number) => venta(mayor(q), {
+      tipoPrecio: 'MAYOR', clienteId, pagos: [{ medio: 'CREDITO', valor: q * 42000 }],
+    })
+    await repo.registrarVenta(fiar(cli.id, 10)) // 420.000
+    await expect(repo.registrarVenta(fiar(cli.id, 5))).rejects.toBeInstanceOf(RepoError) // 630.000 > cupo
+    consecutivoM1--
+    await expect(repo.registrarVenta(fiar(sinCredito.id, 5))).rejects.toBeInstanceOf(RepoError)
+    consecutivoM1--
+    await repo.registrarAbono({
+      id: uid(), clienteId: cli.id, fecha: hoy(), valor: 200_000, medio: 'NEQUI', cajaPrefijo: 'M1',
+      registradoPor: 'Andrea', creadoEn: new Date().toISOString(),
+    })
+    // Debe 220.000: ahora sí le caben 5 más (210.000).
+    await repo.registrarVenta(fiar(cli.id, 5))
+    expect(await repo.listarVentas({ clienteId: cli.id })).toHaveLength(2)
+  })
+
+  it('el traslado saca del origen al enviar, entra al destino al recibir y no se recibe dos veces', async () => {
+    const repo = new LocalRepo()
+    await inventarioInicialM1(repo)
+    const t = await repo.crearTraslado({
+      id: uid(), codigo: 'M1-T001', cajaPrefijo: 'M1', consecutivo: 1, fecha: hoy(), origen: 'MADRUGON-1',
+      destino: 'MADRUGON-2', lineas: [prendaSku('10', 'NG', 4), prendaSku('12', 'NG', 2)], enviadoPor: 'Andrea',
+      creadoEn: new Date().toISOString(),
+    })
+    expect(t.estado).toBe('EN_CAMINO')
+    expect(t.sincronizadoEn).toBeTruthy()
+    expect(await stockDe(repo, 'PT-SK-10-NG', 'MADRUGON-1')).toBe(6)
+    expect(await stockDe(repo, 'PT-SK-10-NG', 'MADRUGON-2')).toBe(0)
+    expect((await repo.listarMovimientosProducto({ bodega: 'MADRUGON-1' })).filter((m) => m.tipo === 'TRASLADO_SALIDA')).toHaveLength(2)
+    expect(await repo.ultimosConsecutivos('M1')).toEqual({ ventas: 0, traslados: 1 })
+
+    // Llegan 3 de las 4 del 10 y las 2 del 12.
+    const r = await repo.recibirTraslado(t.id, [prendaSku('10', 'NG', 3), prendaSku('12', 'NG', 2)], 'Yeison')
+    expect(r).toMatchObject({ estado: 'RECIBIDO', recibidoPor: 'Yeison' })
+    expect(await stockDe(repo, 'PT-SK-10-NG', 'MADRUGON-2')).toBe(3)
+    expect(await stockDe(repo, 'PT-SK-12-NG', 'MADRUGON-2')).toBe(2)
+    await expect(repo.recibirTraslado(t.id, [prendaSku('10', 'NG', 1)], 'Yeison')).rejects.toBeInstanceOf(RepoError)
+    expect(await stockDe(repo, 'PT-SK-10-NG', 'MADRUGON-2')).toBe(3)
+  })
+
+  it('el conteo inicial crea INVENTARIO_INICIAL y el siguiente deja AJUSTE solo donde hay diferencia', async () => {
+    const repo = new LocalRepo()
+    const c = await inventarioInicialM1(repo)
+    expect(c.sincronizadoEn).toBeTruthy()
+    const movs = await repo.listarMovimientosProducto({ bodega: 'MADRUGON-1' })
+    expect(movs.map((m) => [m.tipo, m.sku, m.cantidad])).toEqual([
+      ['INVENTARIO_INICIAL', 'PT-SK-10-NG', 10], ['INVENTARIO_INICIAL', 'PT-SK-12-NG', 6],
+    ])
+    expect(movs.every((m) => m.conteoId === c.id)).toBe(true)
+    // Mismo id: no se duplica.
+    await repo.registrarConteo({ ...c })
+    expect(await repo.listarConteos()).toHaveLength(1)
+    await repo.registrarConteo({
+      id: uid(), bodega: 'MADRUGON-1', fecha: hoy(), registradoPor: 'Andrea', creadoEn: new Date().toISOString(),
+      lineas: [{ ...prendaSku('10', 'NG', 0), sistema: 10, contado: 9 }, { ...prendaSku('12', 'NG', 0), sistema: 6, contado: 6 }],
+    })
+    const ajustes = (await repo.listarMovimientosProducto({ sku: 'PT-SK-10-NG' })).filter((m) => m.tipo === 'AJUSTE')
+    expect(ajustes.map((m) => m.cantidad)).toEqual([-1])
+    expect(await stockDe(repo, 'PT-SK-10-NG', 'MADRUGON-1')).toBe(9)
+  })
+
+  it('una caja se cierra una sola vez por día; base y gastos se guardan una vez por id', async () => {
+    const repo = new LocalRepo()
+    const base = {
+      id: uid(), cajaPrefijo: 'M1', fecha: hoy(), tipo: 'BASE' as const, valor: 200_000, concepto: 'Base',
+      registradoPor: 'Andrea', creadoEn: new Date().toISOString(),
+    }
+    await repo.registrarMovimientoCaja(base)
+    await repo.registrarMovimientoCaja({ ...base })
+    expect(await repo.listarMovimientosCaja({ cajaPrefijo: 'M1' })).toHaveLength(1)
+    const resumen = {
+      cajaPrefijo: 'M1', fecha: hoy(), ventas: 0, prendasVendidas: 0, prendasDevueltas: 0, totalMayor: 0, totalDetal: 0,
+      descuentos: 0, ventasPorMedio: {}, abonosPorMedio: {}, base: 200_000, gastos: 0, retiros: 0, efectivoEsperado: 200_000,
+    }
+    const cierre = {
+      id: uid(), cajaPrefijo: 'M1', fecha: hoy(), resumen, efectivoContado: 199_000, diferencia: -1_000,
+      cerradoPor: 'Andrea', creadoEn: new Date().toISOString(),
+    }
+    const c = await repo.registrarCierreCaja(cierre)
+    expect(c.sincronizadoEn).toBeTruthy()
+    expect(await repo.registrarCierreCaja({ ...cierre })).toEqual(c)
+    await expect(repo.registrarCierreCaja({ ...cierre, id: uid() })).rejects.toBeInstanceOf(RepoError)
+    expect(await repo.listarCierresCaja()).toHaveLength(1)
+  })
+
+  it('el estado de la cola en modo local siempre está al día', async () => {
+    const repo = new LocalRepo()
+    expect(repo.estadoSync()).toEqual({ enLinea: true, pendientes: 0 })
+    expect(await repo.sincronizar()).toEqual({ enLinea: true, pendientes: 0 })
+  })
+
+  it('el ejemplo trae el punto de venta listo para probar', async () => {
+    const repo = new LocalRepo()
+    expect(await repo.cargarEjemplo()).toEqual([])
+    const ventas = await repo.listarVentas()
+    expect(ventas.length).toBeGreaterThanOrEqual(8)
+    expect(new Set(ventas.map((v) => v.bodega))).toEqual(new Set(['MADRUGON-1', 'MADRUGON-2']))
+    expect(ventas.some((v) => v.pagos.some((p) => p.medio === 'CREDITO'))).toBe(true)
+    expect(ventas.some((v) => v.lineas.some((l) => l.cantidad < 0))).toBe(true)
+    expect(await repo.listarClientes()).toHaveLength(5)
+    const traslados = await repo.listarTraslados()
+    expect(traslados.map((t) => t.estado).sort()).toEqual(['EN_CAMINO', 'RECIBIDO'])
+    expect((await repo.listarConteos()).filter((c) => c.inicial)).toHaveLength(2)
+    expect(await repo.listarAbonos()).toHaveLength(1)
+    expect(await repo.listarCierresCaja()).toHaveLength(1)
+    expect((await repo.listarMovimientosCaja({ cajaPrefijo: 'M1', desde: hoy() })).map((m) => m.tipo).sort()).toEqual(['BASE', 'GASTO'])
+    // Ningún SKU de los puestos queda negativo y todos tienen código de barras del catálogo.
+    const s = stockProducto(
+      await repo.listarIngresos(), await repo.listarOrdenesCorte({ incluirAnuladas: true }), await repo.getMaestros(),
+      await repo.listarCodigosBarras(), ventas, await repo.listarMovimientosProducto(),
+    ).filter((x) => x.bodega !== 'BODEGA')
+    expect(s.filter((x) => x.cantidad < 0)).toEqual([])
+    expect(s.every((x) => !!x.codigoBarras)).toBe(true)
+    const puesto = (b: string) => s.filter((x) => x.bodega === b).reduce((t, x) => t + x.cantidad, 0)
+    expect(puesto('MADRUGON-1')).toBeGreaterThan(150)
+    expect(puesto('MADRUGON-2')).toBeGreaterThan(150)
   })
 })
