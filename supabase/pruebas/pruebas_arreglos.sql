@@ -150,6 +150,24 @@ select pg_temp.igual((select (registrar_inspeccion(format('{"ordenCorteId":"%s",
   (select (fila).id from o where n = 20))::jsonb, 3)).revisado_por), 'Julián', 'producción registra calidad');
 select pg_temp.igual((select fecha_estimada_regreso from remisiones where arreglo and tipo = 'ENVIO' and fecha = '2026-12-26'),
   '2026-12-29'::date, 'días de arreglo que manda la app (3)');
+-- Mismo caso que app/src/domain/enviosArreglo.test.ts ('el mismo caso que la prueba SQL'): la función SQL arma los
+-- mismos ENVIOS de arreglo que enviosDeArreglo (orden, líneas en 0 fuera, observación, regreso = fecha + días, quién).
+create temp table i5b as select registrar_inspeccion(format('{"ordenCorteId":"%s","fecha":"2026-12-29","revisadoPor":"  Julián  ",
+  "lineas":[{"talla":"06","tono":"MO","revisado":6,"primera":0,"segunda":0,"arreglo":2,"baja":4},
+            {"talla":"08","tono":"MO","revisado":1,"primera":0,"segunda":0,"arreglo":1,"baja":0}],
+  "destinos":[{"tipo":"ARREGLO","terceroId":"sat-wig","proceso":"CONFECCION","motivo":"BOTON","lineas":[{"talla":"06","tono":"MO","cantidad":2},{"talla":"08","tono":"MO","cantidad":0}]},
+              {"tipo":"BAJA","terceroId":"sat-wig","proceso":"CONFECCION","motivo":"MANCHA","lineas":[{"talla":"06","tono":"MO","cantidad":4}]},
+              {"tipo":"ARREGLO","terceroId":"tin-california","proceso":"TINTORERIA","lineas":[{"talla":"08","tono":"MO","cantidad":1}]}]}',
+  (select (fila).id from o where n = 20))::jsonb, 5) as fila;
+select pg_temp.igual(
+  (select string_agg(format('%s %s %s %s %s→%s %s %s %s', tipo, proceso, tercero_id, arreglo, fecha, fecha_estimada_regreso,
+            registrado_por, lineas::text, observaciones), ' | ' order by numero)
+     from remisiones where inspeccion_id = (select (fila).id from i5b)),
+  'ENVIO CONFECCION sat-wig t 2026-12-29→2027-01-03 Julián ' || '[{"talla":"06","tono":"MO","cantidad":2}]'::jsonb::text
+  || ' Arreglo por botón (2 prendas) devuelto por calidad.'
+  || ' | ENVIO TINTORERIA tin-california t 2026-12-29→2027-01-03 Julián ' || '[{"talla":"08","tono":"MO","cantidad":1}]'::jsonb::text
+  || ' Arreglo (1 prenda) devuelto por calidad.',
+  'registrar_inspeccion arma lo mismo que enviosDeArreglo (dominio)');
 -- Nadie le pone inspección a un RECIBO ni a una remisión normal, ni por update.
 select pg_temp.debe_fallar(format($$insert into remisiones (numero, orden_corte_id, tipo, proceso, tercero_id, fecha) values (9999, '%s', 'ENVIO', 'CONFECCION', 'sat-wig', current_date)$$,
   (select (fila).id from o where n = 20)), 'permission denied');
@@ -175,7 +193,7 @@ reset role;
 -- ---------- Como ADMIN ----------
 set role authenticated;
 set request.jwt.claim.sub = '00000000-0000-0000-0000-00000000000a';
-select pg_temp.igual((select count(*) from remisiones where arreglo and tipo = 'ENVIO'), 5::bigint, 'admin ve los envíos de arreglo');
+select pg_temp.igual((select count(*) from remisiones where arreglo and tipo = 'ENVIO'), 7::bigint, 'admin ve los envíos de arreglo');
 -- Una inspección con arreglos no se borra mientras existan sus remisiones.
 select pg_temp.debe_fallar(format($$delete from inspecciones_calidad where id = '%s'$$, (select (fila).id from i5 where n = 1)), 'foreign key');
 -- Una sin arreglos sí (corrección del admin).

@@ -1,7 +1,7 @@
 import { createClient, type PostgrestError, type SupabaseClient } from '@supabase/supabase-js'
 import type {
   AbonoCartera, Caja, Categoria, CierreCaja, Cliente, CodigoBarras, ConsumoRollo, ConteoFisico, DestinoCalidad,
-  ErrorValidacion, EstadoSync, IngresoBodega, InspeccionCalidad, Insumo, LineaSku, Maestros, MotivoRechazo,
+  ErrorValidacion, EstadoSync, IngresoBodega, InspeccionCalidad, Insumo, LineaSku, Maestros,
   MovimientoCaja, MovimientoMaterial, MovimientoProducto, NuevaInspeccion, NuevaOrdenCorte, NuevaRemision, NuevaVenta,
   NuevoAbono, NuevoCierreCaja, NuevoConteo, NuevoIngreso, NuevoMovimientoCaja, NuevoMovimientoMaterial, NuevoRollo,
   NuevoTraslado, OrdenCorte, Proceso, Referencia, Remision, RolloTela, Sku, Tela, Tercero, TipoTercero, Tono, Traslado,
@@ -10,6 +10,7 @@ import type {
 import { DIAS_ARREGLO } from '../domain/types'
 import { validarCaja, validarCierre, validarMovimientoCaja } from '../domain/caja'
 import { normalizarTelefono, saldosCartera, validarAbono, validarCliente } from '../domain/cartera'
+import { enviosDeArreglo } from '../domain/enviosArreglo'
 import { validarPrefijo } from '../domain/consecutivo'
 import { insumosDeOrden } from '../domain/ficha'
 import { validarRecepcion, validarTraslado } from '../domain/inventario'
@@ -232,38 +233,6 @@ function aInspeccion(f: Fila): InspeccionCalidad {
     observaciones: str(f.observaciones),
     creadoEn: String(f.creado_en),
   })
-}
-
-const NOMBRE_MOTIVO: Record<MotivoRechazo, string> = {
-  COSTURA: 'costura', MANCHA: 'mancha', TONO: 'tono', TALLA: 'talla', GARRA: 'garra', BOTON: 'botón',
-  CREMALLERA: 'cremallera', OTRO: 'otro motivo',
-}
-
-/** Suma `dias` a una fecha 'YYYY-MM-DD'. */
-function sumarDias(f: string, dias: number): string {
-  return new Date(Date.parse(f) + dias * 86_400_000).toISOString().slice(0, 10)
-}
-
-/**
- * ENVIOS de arreglo que va a crear registrar_inspeccion (uno por destino ARREGLO con prendas), para validarlos
- * con el dominio ANTES de llamar a la base. Mismo armado que la función SQL y que el repo local.
- */
-function enviosDeArreglo(x: InspeccionCalidad): NuevaRemision[] {
-  const out: NuevaRemision[] = []
-  for (const d of x.destinos ?? []) {
-    if (d.tipo !== 'ARREGLO') continue
-    const lineas = (d.lineas ?? []).filter((l) => l.cantidad > 0).map((l) => ({ talla: l.talla, tono: l.tono, cantidad: l.cantidad }))
-    if (!lineas.length) continue
-    const total = lineas.reduce((t, l) => t + l.cantidad, 0)
-    const motivo = d.motivo ? ` por ${NOMBRE_MOTIVO[d.motivo] ?? d.motivo}` : ''
-    out.push({
-      ordenCorteId: x.ordenCorteId, tipo: 'ENVIO', proceso: d.proceso, terceroId: d.terceroId, fecha: x.fecha,
-      fechaEstimadaRegreso: sumarDias(x.fecha, DIAS_ARREGLO), lineas, arreglo: true, inspeccionId: x.id,
-      observaciones: `Arreglo${motivo} (${total} ${total === 1 ? 'prenda' : 'prendas'}) devuelto por calidad.`,
-      registradoPor: x.revisadoPor,
-    })
-  }
-  return out
 }
 
 function aIngreso(f: Fila): IngresoBodega {
@@ -874,7 +843,7 @@ export class SupabaseRepo implements Repo {
     const provisional: InspeccionCalidad = { ...input, id: 'nueva', creadoEn: new Date().toISOString() }
     const conNueva = [...inspecciones, provisional]
     const simuladas = [...remisiones]
-    for (const envio of enviosDeArreglo(provisional)) {
+    for (const envio of enviosDeArreglo(provisional, DIAS_ARREGLO)) {
       exigir(validarRemision(envio, orden, simuladas, maestros, conNueva))
       simuladas.push({ ...envio, id: `nueva-${simuladas.length}`, numero: 0, creadoEn: provisional.creadoEn })
     }

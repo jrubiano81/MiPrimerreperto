@@ -1,9 +1,10 @@
 /* Tipos y textos del flujo (sin componentes). */
 import type { ReactNode } from 'react'
 import type {
-  CodigoBarras, Curva, IngresoBodega, InspeccionCalidad, Maestros, MotivoRechazo, NuevaInspeccion, NuevaRemision,
-  NuevoIngreso, OrdenCorte, Proceso, Referencia, Remision, Talla,
+  CodigoBarras, Curva, IngresoBodega, InspeccionCalidad, Maestros, NuevaInspeccion, NuevaRemision,
+  NuevoIngreso, OrdenCorte, Referencia, Remision, Talla,
 } from '../../domain/types'
+import { motivosArreglo } from '../../domain/balance'
 import { fecha, money, NOMBRE_PROCESO } from '../format'
 import type { Datos } from '../hooks'
 import { clave, curvaTexto, etiquetaClave, nombreTercero, nombreTono, tercero } from './estado'
@@ -51,19 +52,6 @@ export interface Resultado {
 
 export const nombreMotivo = (c?: string) => (c ? MOTIVOS.find((z) => z[0] === c)?.[1] ?? c : '')
 
-/** Motivos con que calidad mandó a arreglo a este tercero (de una inspección o de todas las del lote). */
-export function motivosArreglo(
-  inspecciones: InspeccionCalidad[], ordenCorteId: string, proceso: Proceso, terceroId: string, inspeccionId?: string,
-): MotivoRechazo[] {
-  const r: MotivoRechazo[] = []
-  for (const i of inspecciones) {
-    if (i.ordenCorteId !== ordenCorteId || (inspeccionId && i.id !== inspeccionId)) continue
-    for (const d of i.destinos ?? []) {
-      if (d.tipo === 'ARREGLO' && d.proceso === proceso && d.terceroId === terceroId && d.motivo && !r.includes(d.motivo)) r.push(d.motivo)
-    }
-  }
-  return r
-}
 
 /** Texto de WhatsApp de una remisión ya guardada (ej. las de arreglo que crea el Repo al guardar calidad). */
 export function textoRemision(rem: Remision, ctx: Ctx): { texto: string; telefono?: string } {

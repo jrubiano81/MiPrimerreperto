@@ -4,15 +4,16 @@ import CurvaGrid from '../components/CurvaGrid'
 import { RepoError } from '../../data/repo'
 import { formatearCodigoSatelite, siguienteConsecutivoSatelite } from '../../domain/consecutivo'
 import { puedeReasignarSatelite } from '../../domain/validaciones'
+import { balanceLote, motivosArreglo } from '../../domain/balance'
 import type { AvanceProceso, BalanceLote, OrdenCorte, Proceso, Talla } from '../../domain/types'
 import { fecha, hoy, money, NOMBRE_PROCESO, num } from '../format'
 import { useDatos, useUsuario, type Datos } from '../hooks'
 import ConsumoTela from '../cortes/ConsumoTela'
 import { insumosDelLote } from '../flujo/envio'
-import { agrupar, MOTIVOS, motivosArreglo, nombreBodega, nombreMotivo } from '../flujo/textos'
+import { agrupar, MOTIVOS, nombreBodega, nombreMotivo } from '../flujo/textos'
 import {
-  balanceSeguro, CHIP_ESTADO, clave, curvaTexto, diasAtraso, estadoLote, etiquetaClave, linkWhatsApp, NOMBRE_ESTADO,
-  nombreTercero, nombreTono, sumaCurva, sumaMapa, tallasDe, type EstadoLote,
+  CHIP_ESTADO, clave, curvaTexto, diasAtraso, etiquetaClave, linkWhatsApp, llaveArreglo, NOMBRE_ESTADO,
+  nombreTercero, nombreTono, sumaCurva, sumaMapa, tallasDe, vistaLote, type VistaLote,
 } from '../flujo/estado'
 import s from '../flujo/flujo.module.css'
 
@@ -43,8 +44,8 @@ function DetalleLote({ datos, orden }: { datos: Datos; orden: OrdenCorte }) {
   const m = datos.maestros
   const ref = m.referencias.find((r) => r.cod === orden.referenciaCod)
   const tallas = tallasDe(orden, ref)
-  const est = estadoLote(orden, datos.remisiones, datos.inspecciones, datos.ingresos)
-  const { balance, deDomain } = balanceSeguro(orden, datos.remisiones, datos.inspecciones, datos.ingresos, hoy(), est, datos.maestros.terceros)
+  const est = vistaLote(orden, datos.remisiones, datos.inspecciones, datos.ingresos)
+  const balance = balanceLote(orden, datos.remisiones, datos.inspecciones, datos.ingresos, hoy(), datos.maestros.terceros)
   const estado = orden.anulada ? 'ANULADO' : balance.estado
   const anulada = !!orden.anulada
   const reemplazo = orden.anulada?.reemplazadaPorId ? datos.ordenes.find((o) => o.id === orden.anulada?.reemplazadaPorId) : undefined
@@ -97,7 +98,6 @@ function DetalleLote({ datos, orden }: { datos: Datos; orden: OrdenCorte }) {
 
       <div className="panel">
         <h2 style={{ marginTop: 0 }}>¿Dónde va el lote?</h2>
-        {!deDomain && <p className="muted" style={{ marginTop: 0 }}>(Cálculo provisional mientras se termina el módulo de balance.)</p>}
         <LineaTiempo orden={orden} datos={datos} balance={balance} est={est} anulada={anulada} />
       </div>
 
@@ -153,7 +153,7 @@ function Boton(props: { to: string; activo: boolean; children: ReactNode; princi
     : <button className="btn" disabled style={{ opacity: 0.45 }}>{props.children}</button>
 }
 
-function LineaTiempo(props: { orden: OrdenCorte; datos: Datos; balance: BalanceLote; est: EstadoLote; anulada: boolean }) {
+function LineaTiempo(props: { orden: OrdenCorte; datos: Datos; balance: BalanceLote; est: VistaLote; anulada: boolean }) {
   const { orden, datos, balance, est, anulada } = props
   const m = datos.maestros
   const urlBase = `/lotes/${orden.id}/registrar`
@@ -165,7 +165,7 @@ function LineaTiempo(props: { orden: OrdenCorte; datos: Datos; balance: BalanceL
     const a: AvanceProceso = balance.procesos.find((x) => x.proceso === p) ?? {
       proceso: p, enviado: 0, recibido: 0, defecto: 0, faltante: 0, enPoder: 0, disponibleParaEnviar: 0, atrasado: false,
     }
-    const ep = est.procesos[i]
+    const ep = est.procesos.find((x) => x.proceso === p)
     const terceros = ep?.terceros.length ? ep.terceros : a.terceroId ? [a.terceroId] : []
     const estadoPaso = a.atrasado ? 'atrasado' as const
       : a.enPoder > 0 ? 'activo' as const
@@ -203,7 +203,7 @@ function LineaTiempo(props: { orden: OrdenCorte; datos: Datos; balance: BalanceL
     )
   })
 
-  const revisado = balance.primera + balance.segunda + est.arreglo + balance.bajas
+  const revisado = balance.primera + balance.segunda + est.marcadoArreglo + balance.bajas
   const hayArreglos = balance.arreglos.length > 0 || balance.arregloPorEnviar > 0
   const volvioArreglo = balance.arreglos.reduce((a, x) => a + x.recibido, 0)
   const hoyTxt = hoy()
@@ -218,7 +218,7 @@ function LineaTiempo(props: { orden: OrdenCorte; datos: Datos; balance: BalanceL
           <span>Por revisar <b>{num(balance.pendienteCalidad)}</b></span>
           <span style={{ color: 'var(--ok)' }}>1ra <b>{num(balance.primera)}</b></span>
           <span style={{ color: balance.segunda ? 'var(--bad)' : undefined }}>2da <b>{num(balance.segunda)}</b></span>
-          {est.arreglo > 0 && <span style={{ color: 'var(--copper)' }}>A arreglo <b>{num(est.arreglo)}</b></span>}
+          {est.marcadoArreglo > 0 && <span style={{ color: 'var(--copper)' }}>A arreglo <b>{num(est.marcadoArreglo)}</b></span>}
           {balance.bajas > 0 && <span style={{ color: 'var(--bad)' }}>Dañadas <b>{num(balance.bajas)}</b></span>}
         </div>
         {volvioArreglo > 0 && balance.pendienteCalidad > 0 && (
@@ -245,7 +245,7 @@ function LineaTiempo(props: { orden: OrdenCorte; datos: Datos; balance: BalanceL
             <p className={s.aviso} style={{ margin: '6px 0' }}>{num(balance.arregloPorEnviar)} marcadas para arreglo aún sin remisión de envío.</p>
           )}
           {balance.arreglos.map((a) => {
-            const key = `${a.proceso}|${a.terceroId}`
+            const key = llaveArreglo(a.proceso, a.terceroId)
             const mot = motivosArreglo(datos.inspecciones, orden.id, a.proceso, a.terceroId)
             const atraso = a.enPoder > 0 ? diasAtraso(a.fechaEstimadaRegreso, hoyTxt) : 0
             return (
@@ -297,7 +297,7 @@ function LineaTiempo(props: { orden: OrdenCorte; datos: Datos; balance: BalanceL
 // ---------- Dañadas y cobros ----------
 
 /** Lo que se le cobra a cada tercero a precio por mayor: dañadas, faltantes y lo que no devolvió de arreglo. */
-function Cobros(props: { datos: Datos; orden: OrdenCorte; balance: BalanceLote; est: EstadoLote }) {
+function Cobros(props: { datos: Datos; orden: OrdenCorte; balance: BalanceLote; est: VistaLote }) {
   const { datos, orden, balance, est } = props
   const m = datos.maestros
   const pm = m.referencias.find((r) => r.cod === orden.referenciaCod)?.precioMayor ?? 0
@@ -434,7 +434,7 @@ function textoLote(datos: Datos, orden: OrdenCorte, balance: BalanceLote, tallas
   return l.join('\n')
 }
 
-function Acciones(props: { datos: Datos; orden: OrdenCorte; balance: BalanceLote; est: EstadoLote; tallas: Talla[] }) {
+function Acciones(props: { datos: Datos; orden: OrdenCorte; balance: BalanceLote; est: VistaLote; tallas: Talla[] }) {
   const { datos, orden, balance, tallas } = props
   const [abierto, setAbierto] = useState<'ninguno' | 'satelite' | 'anular'>('ninguno')
   let puedeCambiar = false

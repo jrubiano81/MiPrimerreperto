@@ -8,7 +8,7 @@ import {
   tercerosPara, tieneFicha, type ProcesoInsumos,
 } from './envio'
 import type { Borrador, Ctx, Resultado } from './textos'
-import { deClave, estadoLote, etiquetaClave, sumaCurva, sumaMapa, sumarDias, type Mapa } from './estado'
+import { deClave, vistaLote, etiquetaClave, sumaCurva, sumaMapa, sumarDias, type Mapa } from './estado'
 import s from './flujo.module.css'
 
 /** Formulario de envío (ENT para confección, TIN para tintorería, y garra/acabados). */
@@ -16,7 +16,7 @@ export default function FormEnvio(props: { ctx: Ctx; proceso: Proceso; onGuardad
   const { ctx, proceso, onGuardado } = props
   const { orden, datos, tallas } = ctx
   const m = datos.maestros
-  const est = estadoLote(orden, datos.remisiones, datos.inspecciones, datos.ingresos)
+  const est = vistaLote(orden, datos.remisiones, datos.inspecciones, datos.ingresos)
   const ep = est.procesos.find((p) => p.proceso === proceso)
   const disponible = ep?.disponible ?? {}
   const esTinto = proceso === 'TINTORERIA'

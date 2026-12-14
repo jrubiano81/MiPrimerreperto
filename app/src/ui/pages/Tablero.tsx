@@ -7,7 +7,7 @@ import { useDatos } from '../hooks'
 import BloqueVentasHoy from '../reportes/BloqueVentasHoy'
 import { AvisoCalculo, Barra, Estado, Kpi } from '../reportes/comunes'
 import { cargaPorTercero, prendasEnArreglo, prendasEnPoder } from '../reportes/produccion'
-import { ordenesSinInsumos, type OrdenSinInsumos } from '../reportes/materialesUi'
+import { ordenesSinInsumos, type OrdenSinInsumos } from '../../domain/materialesReportes'
 import { agruparPorOrden, calcularBalances, estadoDe, intentar, mapaTerceros, NOMBRE_TIPO } from '../reportes/util'
 import s from '../reportes/reportes.module.css'
 

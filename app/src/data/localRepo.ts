@@ -1,4 +1,5 @@
 import { balanceLote } from '../domain/balance'
+import { enviosDeArreglo } from '../domain/enviosArreglo'
 import { validarCaja, validarCierre, validarMovimientoCaja } from '../domain/caja'
 import { normalizarTelefono, saldosCartera, validarAbono, validarCliente } from '../domain/cartera'
 import {
@@ -14,12 +15,12 @@ import {
   puedeReasignarSatelite, validarIngreso, validarInspeccion, validarOrdenCorte, validarRemision,
 } from '../domain/validaciones'
 import {
-  BODEGAS, DIAS_ARREGLO, PROCESOS,
+  BODEGAS, PROCESOS,
   type AbonoCartera, type Caja, type CierreCaja, type Cliente, type ConteoFisico, type EstadoSync, type LineaSku,
   type MovimientoCaja, type MovimientoProducto, type NuevaVenta, type NuevoAbono, type NuevoCierreCaja, type NuevoConteo,
   type NuevoMovimientoCaja, type NuevoTraslado, type SaldoCliente, type StockProducto, type Traslado, type Venta,
   type CodigoBarras, type ConsumoRollo, type ErrorValidacion, type IngresoBodega, type InspeccionCalidad, type Insumo,
-  type Maestros, type MotivoRechazo, type MovimientoMaterial, type NuevaInspeccion, type NuevaOrdenCorte, type NuevaRemision,
+  type Maestros, type MovimientoMaterial, type NuevaInspeccion, type NuevaOrdenCorte, type NuevaRemision,
   type NuevoIngreso, type NuevoMovimientoMaterial, type NuevoRollo, type OrdenCorte, type Referencia, type Remision,
   type RolloTela, type Sku, type Tela, type Tercero, type TipoInsumo, type Tono,
 } from '../domain/types'
@@ -103,39 +104,6 @@ function completar(e: Estado): Estado {
 
 /** Los avisos (campo 'aviso…') no bloquean: solo se lanzan los errores de verdad. */
 const soloErrores = (errores: ErrorValidacion[]) => errores.filter((x) => !x.campo.startsWith('aviso'))
-
-
-const NOMBRE_MOTIVO: Record<MotivoRechazo, string> = {
-  COSTURA: 'costura', MANCHA: 'mancha', TONO: 'tono', TALLA: 'talla', GARRA: 'garra', BOTON: 'botón',
-  CREMALLERA: 'cremallera', OTRO: 'otro motivo',
-}
-
-/** Suma `dias` a una fecha 'YYYY-MM-DD'. */
-function sumarDias(f: string, dias: number): string {
-  return new Date(Date.parse(f) + dias * 86_400_000).toISOString().slice(0, 10)
-}
-
-/**
- * ENVIO de arreglo (v3) por cada destino ARREGLO de la inspección: al tercero y proceso del destino, con sus líneas
- * talla+tono, en la fecha de la inspección y con regreso estimado a DIAS_ARREGLO días.
- */
-export function enviosDeArreglo(x: InspeccionCalidad): NuevaRemision[] {
-  const out: NuevaRemision[] = []
-  for (const d of x.destinos ?? []) {
-    if (d.tipo !== 'ARREGLO') continue
-    const lineas = (d.lineas ?? []).filter((l) => l.cantidad > 0).map((l) => ({ talla: l.talla, tono: l.tono, cantidad: l.cantidad }))
-    if (!lineas.length) continue
-    const total = lineas.reduce((t, l) => t + l.cantidad, 0)
-    const motivo = d.motivo ? ` por ${NOMBRE_MOTIVO[d.motivo] ?? d.motivo}` : ''
-    out.push({
-      ordenCorteId: x.ordenCorteId, tipo: 'ENVIO', proceso: d.proceso, terceroId: d.terceroId, fecha: x.fecha,
-      fechaEstimadaRegreso: sumarDias(x.fecha, DIAS_ARREGLO), lineas, arreglo: true, inspeccionId: x.id,
-      observaciones: `Arreglo${motivo} (${total} ${total === 1 ? 'prenda' : 'prendas'}) devuelto por calidad.`,
-      registradoPor: x.revisadoPor,
-    })
-  }
-  return out
-}
 
 /** Código legible para un insumo nuevo a partir del nombre: 'Cremallera azul 18 cm' → 'CREMALLERA-AZUL-18-CM'. */
 function idDeNombre(nombre: string): string {

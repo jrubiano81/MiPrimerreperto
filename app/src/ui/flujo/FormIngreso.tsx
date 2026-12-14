@@ -4,7 +4,7 @@ import type { Curva, LineaIngreso, Talla } from '../../domain/types'
 import { fecha as fmtFecha, hoy, num } from '../format'
 import { NumInput, PieGuardar } from './comun'
 import { BODEGAS, nombreBodega, type Borrador, type Ctx, type Resultado } from './textos'
-import { estadoLote, nombreTono } from './estado'
+import { vistaLote, nombreTono } from './estado'
 import s from './flujo.module.css'
 
 type PorTono = Record<string, Curva>
@@ -14,7 +14,7 @@ export default function FormIngreso(props: { ctx: Ctx; onGuardado: (r: Resultado
   const { ctx, onGuardado } = props
   const { orden, datos, tallas, ref } = ctx
   const m = datos.maestros
-  const est = estadoLote(orden, datos.remisiones, datos.inspecciones, datos.ingresos)
+  const est = vistaLote(orden, datos.remisiones, datos.inspecciones, datos.ingresos)
   const pendP = est.pendienteIngreso.PRIMERA, pendS = est.pendienteIngreso.SEGUNDA
   const [fecha, setFecha] = useState(hoy())
   const [bodega, setBodega] = useState('BODEGA')

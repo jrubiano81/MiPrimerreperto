@@ -3,7 +3,7 @@ import type { Curva, DestinoCalidad, LineaCalidad, MotivoRechazo, Proceso } from
 import { fecha as fmtFecha, hoy, money, NOMBRE_PROCESO, num } from '../format'
 import { NumInput, PieGuardar } from './comun'
 import { MOTIVOS, nombreMotivo, type Borrador, type Ctx, type Resultado } from './textos'
-import { estadoLote, nombreTercero, nombreTono, sumaCurva, sumaMapa } from './estado'
+import { vistaLote, nombreTercero, nombreTono, sumaCurva, sumaMapa } from './estado'
 import s from './flujo.module.css'
 
 type PorTono = Record<string, Curva>
@@ -40,7 +40,7 @@ export default function FormCalidad(props: { ctx: Ctx; onGuardado: (r: Resultado
   const { ctx, onGuardado } = props
   const { orden, datos, tallas, ref } = ctx
   const m = datos.maestros
-  const est = estadoLote(orden, datos.remisiones, datos.inspecciones, datos.ingresos)
+  const est = vistaLote(orden, datos.remisiones, datos.inspecciones, datos.ingresos)
   const pend = est.pendienteCalidad
   const [fecha, setFecha] = useState(hoy())
   const [vals, setVals] = useState<Record<Col, PorTono>>(() => ({ primera: structuredClone(pend), segunda: {}, arreglo: {}, baja: {} }))

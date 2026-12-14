@@ -68,8 +68,8 @@ describe('lote de 400 — balance paso a paso', () => {
     const soloWA = [...sinEnvios, l.remisiones.find((r) => r.id === 'r400-7')!]
     expect(balanceLote(l.orden, soloWA, l.inspecciones, [], '2026-12-01')).toMatchObject({ arregloPorEnviar: 15, enArreglo: 25 })
     expect(detalleArreglos(l.orden, soloWA, l.inspecciones)).toEqual([
-      { terceroId: ID.WA, proceso: 'CONFECCION', porEnviar: [], enPoder: [{ talla: '10', tono: 'ME', cantidad: 12 }, { talla: '12', tono: 'MO', cantidad: 13 }] },
-      { terceroId: ID.CALIFORNIA, proceso: 'TINTORERIA', porEnviar: [{ talla: '10', tono: 'ME', cantidad: 8 }, { talla: '12', tono: 'MO', cantidad: 7 }], enPoder: [] },
+      { terceroId: ID.WA, proceso: 'CONFECCION', porEnviar: [], enPoder: [{ talla: '10', tono: 'ME', cantidad: 12 }, { talla: '12', tono: 'MO', cantidad: 13 }], motivos: ['COSTURA'], fechaEstimadaRegreso: '2026-12-06' },
+      { terceroId: ID.CALIFORNIA, proceso: 'TINTORERIA', porEnviar: [{ talla: '10', tono: 'ME', cantidad: 8 }, { talla: '12', tono: 'MO', cantidad: 7 }], enPoder: [], motivos: ['TONO'] },
     ])
   })
 
