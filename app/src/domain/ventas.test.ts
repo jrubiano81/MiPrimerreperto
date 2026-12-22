@@ -204,6 +204,13 @@ describe('validarVenta', () => {
     })
   })
 
+  it('sin la venta original: máximo a precio por mayor, salvo el administrador', () => {
+    const v = (precio: number) => crearVenta({ lineas: [{ ...lineaVenta('PT-SK-10-NG', -1, 'DETAL'), precio, precioLista: precio, reingresa: true }] })
+    expect(validarVenta(v(42000), m, undefined, undefined, { sinCambiarPrecio: true })).toEqual([])
+    expect(validarVenta(v(104990), m, undefined, undefined, { sinCambiarPrecio: true })[0].mensaje).toMatch(/precio por mayor \(\$42\.000\)/)
+    expect(validarVenta(v(104990), m)).toEqual([])
+  })
+
   it('devolución sin decir si reingresa → error', () => {
     const l = lineaVenta('PT-SK-10-NG', -1)
     delete l.reingresa

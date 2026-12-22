@@ -5,13 +5,13 @@ import type {
   NuevoMovimientoCaja, NuevoMovimientoMaterial, NuevoRollo, NuevoTraslado, OrdenCorte, Referencia, Remision, RolloTela,
   Sku, Tela, Tercero, Tono, Traslado, Venta,
 } from '../domain/types'
-import { RepoError, type Repo } from './repo'
+import { RepoError, type ListaSync, type Repo, type RepoNube } from './repo'
 
 /**
  * Caja sin internet (v4). `RepoConCola` envuelve otro Repo (el de Supabase) y lo deja trabajar sin señal:
  *
- * - LECTURAS: si la nube responde, guarda una copia en el celular (IndexedDB; si no hay, localStorage) y la devuelve.
- *   Si falla por red, devuelve la última copia (filtrada aquí mismo). Las ventas se guardan TODAS: el stock y la
+ * - LECTURAS: el celular tiene copia de todo (IndexedDB; si no hay, localStorage) y siempre responde de ahí. Con señal,
+ *   primero baja SOLO lo que cambió desde la última vez (clase `Copias`, SQL 0007). Las ventas se guardan TODAS: el stock y la
  *   cartera se calculan con el historial completo; con solo las recientes saldrían prendas y cupos que no existen.
  * - ESCRITURAS DE LA CAJA (venta, abono, cliente, base/gasto/retiro, cierre, crear/recibir traslado, conteo): sin
  *   señal van a una COLA persistente y devuelven el documento sin `sincronizadoEn`. Las listas incluyen lo que está
@@ -60,7 +60,10 @@ export interface Almacen {
   leer(clave: string): Promise<string | undefined>
   guardar(clave: string, valor: string): Promise<void>
   borrar(clave: string): Promise<void>
+  /** Guarda (o borra, con null) varias claves TODO o NADA. Falla si no se pudo. */
+  guardarVarios(entradas: Entrada[]): Promise<void>
 }
+export type Entrada = [clave: string, valor: string | null]
 
 /** En memoria (pruebas, o si el navegador no deja guardar nada). */
 export class AlmacenMemoria implements Almacen {
@@ -68,6 +71,9 @@ export class AlmacenMemoria implements Almacen {
   async leer(clave: string) { return this.datos.get(clave) }
   async guardar(clave: string, valor: string) { this.datos.set(clave, valor) }
   async borrar(clave: string) { this.datos.delete(clave) }
+  async guardarVarios(entradas: Entrada[]) {
+    for (const [k, v] of entradas) if (v === null) this.datos.delete(k); else this.datos.set(k, v)
+  }
 }
 
 /** localStorage (≈5 MB). Respaldo si no hay IndexedDB. */
@@ -77,6 +83,10 @@ class AlmacenLocalStorage implements Almacen {
   async leer(clave: string) { return localStorage.getItem(this.prefijo + clave) ?? undefined }
   async guardar(clave: string, valor: string) { localStorage.setItem(this.prefijo + clave, valor) }
   async borrar(clave: string) { localStorage.removeItem(this.prefijo + clave) }
+  /** Aquí no hay "todo o nada", pero la marca va de última: si se llena a la mitad, lo que falte se vuelve a pedir. */
+  async guardarVarios(entradas: Entrada[]) {
+    for (const [k, v] of entradas) await (v === null ? this.borrar(k) : this.guardar(k, v))
+  }
 }
 
 /** IndexedDB (cabe mucho más: ventas, códigos de barras, ingresos…). Sin dependencias. */
@@ -107,6 +117,17 @@ class AlmacenIndexedDB implements Almacen {
   }
   async guardar(clave: string, valor: string) { await this.tx('readwrite', (s) => s.put(valor, clave)) }
   async borrar(clave: string) { await this.tx('readwrite', (s) => s.delete(clave)) }
+  async guardarVarios(entradas: Entrada[]) {
+    const db = await this.db
+    await new Promise<void>((ok, mal) => {
+      const t = db.transaction('kv', 'readwrite')
+      const s = t.objectStore('kv')
+      for (const [k, v] of entradas) if (v === null) s.delete(k); else s.put(v, k)
+      t.oncomplete = () => ok()
+      t.onerror = () => mal(t.error)
+      t.onabort = () => mal(t.error)
+    })
+  }
 }
 
 /**
@@ -140,6 +161,8 @@ export function conRespaldo(principal: Almacen, respaldo: Almacen): Almacen {
       await principal.borrar(k).catch(() => undefined)
       await respaldo.borrar(k).catch(() => undefined)
     },
+    // Son copias de la nube (grandes): si no caben no se pasan al respaldo, se vuelven a bajar.
+    guardarVarios: (entradas) => principal.guardarVarios(entradas),
   }
 }
 
@@ -185,41 +208,58 @@ const vacio = (v: unknown) => v === undefined || v === null || v === ''
 const igual = (x: Doc, f: Filtro, campo: string) => vacio(f?.[campo]) || x[campo] === f?.[campo]
 const enRango = (x: Doc, f: Filtro) =>
   (vacio(f?.desde) || String(x.fecha) >= String(f?.desde)) && (vacio(f?.hasta) || String(x.fecha) <= String(f?.hasta))
-const LISTAS = {
+/** `orden`: el mismo de la nube ('-' = de mayor a menor), para que las pantallas vean igual con y sin señal. */
+const POR_FECHA = ['fecha', 'creadoEn', 'id'] as const
+const LISTAS: Record<ListaSync, { id: (x: Doc) => string; orden: readonly string[]; filtro: (x: Doc, f: Filtro) => boolean }> = {
   listarOrdenesCorte: {
-    id: (x: Doc) => String(x.id),
+    id: (x: Doc) => String(x.id), orden: ['-numero'],
     filtro: (x: Doc, f: Filtro) => igual(x, f, 'sateliteId') && enRango(x, f) && (!!f?.incluirAnuladas || !x.anulada),
   },
-  listarRemisiones: { id: (x: Doc) => String(x.id), filtro: (x: Doc, f: Filtro) => igual(x, f, 'ordenCorteId') && igual(x, f, 'terceroId') },
-  listarInspecciones: { id: (x: Doc) => String(x.id), filtro: (x: Doc, f: Filtro) => igual(x, f, 'ordenCorteId') },
-  listarIngresos: { id: (x: Doc) => String(x.id), filtro: (x: Doc, f: Filtro) => igual(x, f, 'ordenCorteId') },
-  listarRollos: { id: (x: Doc) => String(x.id), filtro: (x: Doc, f: Filtro) => igual(x, f, 'telaId') },
+  listarRemisiones: { id: (x: Doc) => String(x.id), orden: ['numero'], filtro: (x: Doc, f: Filtro) => igual(x, f, 'ordenCorteId') && igual(x, f, 'terceroId') },
+  listarInspecciones: { id: (x: Doc) => String(x.id), orden: ['creadoEn', 'id'], filtro: (x: Doc, f: Filtro) => igual(x, f, 'ordenCorteId') },
+  listarIngresos: { id: (x: Doc) => String(x.id), orden: ['creadoEn', 'id'], filtro: (x: Doc, f: Filtro) => igual(x, f, 'ordenCorteId') },
+  listarRollos: { id: (x: Doc) => String(x.id), orden: ['numero'], filtro: (x: Doc, f: Filtro) => igual(x, f, 'telaId') },
   listarMovimientosMaterial: {
-    id: (x: Doc) => String(x.id), filtro: (x: Doc, f: Filtro) => igual(x, f, 'materialId') && igual(x, f, 'ordenCorteId'),
+    id: (x: Doc) => String(x.id), orden: ['numero'], filtro: (x: Doc, f: Filtro) => igual(x, f, 'materialId') && igual(x, f, 'ordenCorteId'),
   },
-  listarCodigosBarras: { id: (x: Doc) => String(x.sku), filtro: () => true },
-  listarClientes: { id: (x: Doc) => String(x.id), filtro: () => true },
+  listarCodigosBarras: { id: (x: Doc) => String(x.sku), orden: ['codigo'], filtro: () => true },
+  listarClientes: { id: (x: Doc) => String(x.id), orden: ['nombre', 'id'], filtro: () => true },
   listarVentas: {
-    id: (x: Doc) => String(x.id),
+    id: (x: Doc) => String(x.id), orden: POR_FECHA,
     filtro: (x: Doc, f: Filtro) =>
       enRango(x, f) && igual(x, f, 'bodega') && igual(x, f, 'cajaPrefijo') && igual(x, f, 'clienteId'),
   },
-  listarAbonos: { id: (x: Doc) => String(x.id), filtro: (x: Doc, f: Filtro) => igual(x, f, 'clienteId') },
-  listarMovimientosCaja: { id: (x: Doc) => String(x.id), filtro: (x: Doc, f: Filtro) => igual(x, f, 'cajaPrefijo') && enRango(x, f) },
-  listarCierresCaja: { id: (x: Doc) => String(x.id), filtro: (x: Doc, f: Filtro) => igual(x, f, 'cajaPrefijo') && enRango(x, f) },
+  listarAbonos: { id: (x: Doc) => String(x.id), orden: POR_FECHA, filtro: (x: Doc, f: Filtro) => igual(x, f, 'clienteId') },
+  listarMovimientosCaja: { id: (x: Doc) => String(x.id), orden: POR_FECHA, filtro: (x: Doc, f: Filtro) => igual(x, f, 'cajaPrefijo') && enRango(x, f) },
+  listarCierresCaja: { id: (x: Doc) => String(x.id), orden: ['fecha', 'cajaPrefijo', 'id'], filtro: (x: Doc, f: Filtro) => igual(x, f, 'cajaPrefijo') && enRango(x, f) },
   listarTraslados: {
-    id: (x: Doc) => String(x.id),
+    id: (x: Doc) => String(x.id), orden: POR_FECHA,
     filtro: (x: Doc, f: Filtro) =>
       (vacio(f?.bodega) || x.origen === f?.bodega || x.destino === f?.bodega) && igual(x, f, 'estado'),
   },
-  listarConteos: { id: (x: Doc) => String(x.id), filtro: (x: Doc, f: Filtro) => igual(x, f, 'bodega') },
+  listarConteos: { id: (x: Doc) => String(x.id), orden: POR_FECHA, filtro: (x: Doc, f: Filtro) => igual(x, f, 'bodega') },
   listarMovimientosProducto: {
-    id: (x: Doc) => String(x.id),
+    id: (x: Doc) => String(x.id), orden: ['creadoEn', 'id'],
     filtro: (x: Doc, f: Filtro) =>
       igual(x, f, 'bodega') && (vacio(f?.sku) || x.sku === String(f?.sku).trim().toUpperCase()),
   },
-} as const
-type NombreLista = keyof typeof LISTAS
+}
+type NombreLista = ListaSync
+const NOMBRES = Object.keys(LISTAS) as NombreLista[]
+
+function comparar(orden: readonly string[]) {
+  return (a: Doc, b: Doc): number => {
+    for (const campo of orden) {
+      const baja = campo.startsWith('-')
+      const k = baja ? campo.slice(1) : campo
+      const x = a[k] as string | number
+      const y = b[k] as string | number
+      if (x === y) continue
+      return (x < y ? -1 : 1) * (baja ? -1 : 1)
+    }
+    return 0
+  }
+}
 
 const copia = <T>(x: T): T => (x === undefined ? x : (JSON.parse(JSON.stringify(x)) as T))
 const pesos = (n: number) => `$${Math.round(n).toLocaleString('es-CO')}`
@@ -257,6 +297,208 @@ function mezclar<T>(base: T[], extra: T[], id: (x: T) => string): T[] {
   return [...base, ...extra.filter((x) => !vistos.has(id(x)))]
 }
 
+// ---------------------------------------------------------------- Copias de la nube en el celular
+
+/** Con más cambios que estos se juntan con la base (así no se reescribe todo el historial en cada venta). */
+const MAX_CAMBIOS_SUELTOS = 300
+/** Por si acaso, cada mes se baja todo otra vez. */
+const DIAS_COMPLETA = 30
+
+interface EstadoCopias {
+  /** Usuario y rol dueños de la copia: otro usuario no hereda lo que este podía ver. */
+  quien: string
+  marca: number
+  /** Lo que todavía no se ha bajado completo. */
+  faltan: (NombreLista | 'maestros')[]
+  completaEn: string
+}
+interface CopiaLista {
+  /** Todas las filas, en orden. */
+  docs: Doc[]
+  /** Lo que ha cambiado desde la última vez que se guardó la base (null = se borró). */
+  sueltos: Map<string, Doc | null>
+}
+
+/**
+ * Copia de cada lista, al día con la nube bajando solo lo que cambió.
+ * En el almacén: `sync:base:<lista>` (todo), `sync:cambios:<lista>` (lo nuevo, poquito) y `sync:estado` (la marca).
+ * Regla que evita perder datos: las listas que cambiaron y la marca se guardan JUNTAS (todo o nada), así que lo guardado
+ * siempre está completo hasta su marca, también con la app abierta en dos partes.
+ */
+class Copias {
+  private readonly nube: RepoNube
+  private readonly almacen: Almacen
+  private readonly listas = new Map<NombreLista, CopiaLista>()
+  private datosMaestros?: Maestros
+  private estado?: EstadoCopias
+  private lectura?: Promise<void>
+  private enCurso: Promise<unknown> = Promise.resolve()
+  private turno?: Promise<boolean>
+  private guardando: Promise<void> = Promise.resolve()
+  /** Lo que guardó este celular mientras se bajaba: es más nuevo que lo que viene en camino. */
+  private propios: { lista: NombreLista; doc: Doc }[] = []
+
+  constructor(nube: RepoNube, almacen: Almacen) {
+    this.nube = nube
+    this.almacen = almacen
+  }
+
+  private leer(): Promise<void> {
+    this.lectura ??= (async () => {
+      const json = async <T>(k: string): Promise<T | undefined> => {
+        try {
+          const t = await this.almacen.leer(k)
+          return t === undefined ? undefined : (JSON.parse(t) as T)
+        } catch { return undefined }
+      }
+      const estado = await json<EstadoCopias>('sync:estado')
+      await Promise.all(NOMBRES.map(async (n) => {
+        const base = await json<Doc[]>(`sync:base:${n}`)
+        const cambios = await json<[string, Doc | null][]>(`sync:cambios:${n}`)
+        const c: CopiaLista = { docs: base ?? [], sueltos: new Map() }
+        this.listas.set(n, c)
+        if (cambios) this.aplicar(n, cambios)
+        if (!base && estado && !estado.faltan.includes(n)) estado.faltan.push(n)
+      }))
+      this.datosMaestros = await json<Maestros>('sync:maestros')
+      if (!this.datosMaestros && estado && !estado.faltan.includes('maestros')) estado.faltan.push('maestros')
+      this.estado = estado
+    })()
+    return this.lectura
+  }
+
+  async lista(n: NombreLista): Promise<Doc[]> {
+    await this.leer()
+    return this.listas.get(n)!.docs
+  }
+
+  async maestros(): Promise<Maestros | undefined> {
+    await this.leer()
+    return this.datosMaestros
+  }
+
+  /** ¿Hay una copia completa (así no sea la última)? */
+  async tiene(que: NombreLista | 'maestros'): Promise<boolean> {
+    await this.leer()
+    return que === 'maestros' ? !!this.datosMaestros : !!this.estado && !this.estado.faltan.includes(que)
+  }
+
+  private aplicar(n: NombreLista, cambios: [string, Doc | null][]): void {
+    if (!cambios.length) return
+    const def = LISTAS[n]
+    const c = this.listas.get(n)!
+    for (const [id, doc] of cambios) c.sueltos.set(id, doc)
+    const nuevos = new Map(cambios)
+    const docs = c.docs.filter((x) => !nuevos.has(def.id(x)))
+    for (const doc of nuevos.values()) if (doc) docs.push(doc)
+    c.docs = docs.sort(comparar(def.orden))
+  }
+
+  /** Lo que hay que guardar de una lista: los cambios sueltos o, si ya son muchos, la base entera otra vez. */
+  private entradas(n: NombreLista, entera: boolean): Entrada[] {
+    const c = this.listas.get(n)!
+    if (entera || c.sueltos.size > MAX_CAMBIOS_SUELTOS) {
+      c.sueltos = new Map()
+      return [[`sync:base:${n}`, JSON.stringify(c.docs)], [`sync:cambios:${n}`, null]]
+    }
+    return [[`sync:cambios:${n}`, JSON.stringify([...c.sueltos])]]
+  }
+
+  /** Guarda en orden. Si el celular está lleno no pasa nada: la copia sigue en memoria y lo guardado sigue completo. */
+  private guardar(entradas: Entrada[]): Promise<void> {
+    if (this.estado) entradas.push(['sync:estado', JSON.stringify(this.estado)])
+    this.guardando = this.guardando.then(() => this.almacen.guardarVarios(entradas)).catch(() => undefined)
+    return this.guardando
+  }
+
+  /** Un documento que acaba de guardar este celular. */
+  async anotar(n: NombreLista, doc: Doc): Promise<void> {
+    await this.leer()
+    this.propios.push({ lista: n, doc })
+    this.aplicar(n, [[LISTAS[n].id(doc), doc]])
+    await this.guardar(this.entradas(n, false))
+  }
+
+  /**
+   * Pone la copia al día. Las pantallas piden 16 listas a la vez: todas comparten la misma bajada. Quien llegue cuando
+   * ya hay una andando espera la siguiente (la que anda pudo empezar antes de su cambio). Devuelve si algo cambió.
+   */
+  ponerAlDia(): Promise<boolean> {
+    if (!this.turno) {
+      const previo = this.enCurso
+      const este = (async () => {
+        await previo.catch(() => undefined)
+        await new Promise((r) => setTimeout(r, 0))
+        this.turno = undefined
+        return this.bajar()
+      })()
+      this.turno = este
+      this.enCurso = este
+    }
+    return this.turno
+  }
+
+  private async bajar(): Promise<boolean> {
+    await this.leer()
+    this.propios = []
+    const antes = this.estado
+    const c = await this.nube.cambiosDesde(antes?.marca)
+    const otro = !!antes && antes.quien !== c.quien
+    if (otro) {
+      for (const n of NOMBRES) this.listas.set(n, { docs: [], sueltos: new Map() })
+      this.datosMaestros = undefined
+    }
+    // Primera vez, otro usuario, base restaurada (la marca se devolvió) o la revisión del mes: se baja todo.
+    const todo = !antes || otro || c.hasta < antes.marca || Date.now() - Date.parse(antes.completaEn) > DIAS_COMPLETA * 86_400_000
+    const faltan = new Set<NombreLista | 'maestros'>(todo ? [...NOMBRES, 'maestros'] : antes.faltan)
+    const cambiaron = new Set(todo ? [] : [...c.listas, ...c.borrados.map((b) => b.lista)])
+
+    const tocadas = new Map<NombreLista, boolean>()
+    let huecos = false
+    const bajarLista = async (n: NombreLista) => {
+      const def = LISTAS[n]
+      if (faltan.has(n)) {
+        const filas = (await this.nube.listarCambios(n)) as Doc[]
+        this.listas.set(n, { docs: filas.sort(comparar(def.orden)), sueltos: new Map() })
+        faltan.delete(n)
+        tocadas.set(n, true)
+      } else {
+        const filas = c.listas.includes(n) ? ((await this.nube.listarCambios(n, antes!.marca)) as Doc[]) : []
+        // Primero lo borrado: si una fila se borró y se volvió a crear, vale la que existe.
+        const cambios = new Map<string, Doc | null>(c.borrados.filter((b) => b.lista === n).map((b) => [b.id, null]))
+        for (const f of filas) cambios.set(def.id(f), f)
+        this.aplicar(n, [...cambios])
+        if (!tocadas.has(n)) tocadas.set(n, false)
+      }
+      this.aplicar(n, this.propios.filter((p) => p.lista === n).map((p) => [def.id(p.doc), p.doc]))
+    }
+    const tareas: Promise<void>[] = NOMBRES.filter((n) => faltan.has(n) || cambiaron.has(n))
+      .map((n) => bajarLista(n).catch((e) => { huecos ||= !faltan.has(n); throw e }))
+    let maestros = false
+    if (faltan.has('maestros') || (!todo && c.maestros)) {
+      tareas.push((async () => {
+        try { this.datosMaestros = await this.nube.getMaestros() } catch (e) { faltan.add('maestros'); throw e }
+        faltan.delete('maestros')
+        maestros = true
+      })())
+    }
+    const resultados = await Promise.allSettled(tareas)
+    // La marca solo avanza si entró todo lo que cambió. Lo que apenas se está bajando completo queda en `faltan`.
+    this.estado = {
+      quien: c.quien, marca: huecos ? antes!.marca : c.hasta, faltan: [...faltan],
+      completaEn: todo ? new Date().toISOString() : antes.completaEn,
+    }
+    const entradas = [...tocadas].flatMap(([n, entera]) => this.entradas(n, entera))
+    if (maestros) entradas.push(['sync:maestros', JSON.stringify(this.datosMaestros)])
+    if (otro) for (const n of NOMBRES) if (!tocadas.has(n)) entradas.push([`sync:base:${n}`, null], [`sync:cambios:${n}`, null])
+    if (otro && !maestros) entradas.push(['sync:maestros', null])
+    if (entradas.length || c.hasta !== antes?.marca) await this.guardar(entradas)
+    const fallo = resultados.find((r) => r.status === 'rejected')
+    if (fallo) throw fallo.reason
+    return tocadas.size > 0 || maestros
+  }
+}
+
 // ---------------------------------------------------------------- RepoConCola
 
 export class RepoConCola implements Repo {
@@ -279,13 +521,15 @@ export class RepoConCola implements Repo {
   private readonly alVolverSenal = () => { void this.enviarCola(false).then(() => this.precargar()) }
   private readonly opciones: Required<Pick<OpcionesCola, 'esperaMs'>> & OpcionesCola
 
-  readonly interno: Repo
+  readonly interno: RepoNube
+  private readonly copias: Copias
 
-  constructor(interno: Repo, opciones: OpcionesCola = {}) {
+  constructor(interno: RepoNube, opciones: OpcionesCola = {}) {
     this.interno = interno
     const hayVentana = typeof window !== 'undefined'
     this.opciones = { esperaMs: 12_000, ...opciones }
     this.almacen = opciones.almacen ?? almacenNavegador()
+    this.copias = new Copias(interno, this.almacen)
     this.listo = this.cargar()
     const cada = opciones.intervaloMs ?? 30_000
     if (cada > 0) {
@@ -545,59 +789,54 @@ export class RepoConCola implements Repo {
     }
   }
 
-  /**
-   * Junta lo que respondió la nube con lo que ya se sabía: lo que cumple el filtro se reemplaza por la respuesta
-   * (incluido quitar lo que ya no está), lo demás se conserva.
-   */
-  private async recordarLista(metodo: NombreLista, filtro: Filtro, resultado: unknown[]): Promise<void> {
-    const def = LISTAS[metodo]
-    const actuales = (await this.leerCopia<Doc[]>(`lista:${metodo}`)) ?? []
-    const nuevos = resultado as Doc[]
-    const ids = new Set(nuevos.map(def.id))
-    const todos = [...actuales.filter((x) => !ids.has(def.id(x)) && !def.filtro(x, filtro)), ...nuevos]
-    await this.guardarCopia(`lista:${metodo}`, todos)
-  }
-
-  /** Agrega/actualiza un documento recién guardado en la copia de su lista. */
-  private async recordarUno(metodo: NombreLista, doc: unknown): Promise<void> {
-    const def = LISTAS[metodo]
-    const actuales = await this.leerCopia<Doc[]>(`lista:${metodo}`)
-    if (!actuales || !doc) return
-    const d = doc as Doc
-    const i = actuales.findIndex((x) => def.id(x) === def.id(d))
-    if (i >= 0) actuales[i] = d
-    else actuales.push(d)
-    await this.guardarCopia(`lista:${metodo}`, actuales)
-  }
-
   private async recordarEscritura(op: OpCola, r: unknown): Promise<void> {
     const lista: Record<OpCola, NombreLista> = {
       guardarCliente: 'listarClientes', registrarVenta: 'listarVentas', registrarAbono: 'listarAbonos',
       registrarMovimientoCaja: 'listarMovimientosCaja', registrarCierreCaja: 'listarCierresCaja',
       crearTraslado: 'listarTraslados', recibirTraslado: 'listarTraslados', registrarConteo: 'listarConteos',
     }
-    await this.recordarUno(lista[op], r)
+    if (r) await this.copias.anotar(lista[op], r as Doc)
   }
 
-  /** Lista: de la nube si responde (y se guarda copia); sin señal, la copia filtrada aquí (vacía si nunca bajó). */
-  private async lista<T>(metodo: NombreLista, filtro: Filtro, llamar: () => Promise<T[]>): Promise<T[]> {
+  /**
+   * Lista: primero se pone al día la copia (baja solo lo que cambió) y se responde de la copia. Sin señal, la copia como
+   * esté. Si ya hay copia no se espera más de `esperaMs`; la primera bajada sí se espera completa, dure lo que dure.
+   */
+  private async lista<T>(metodo: NombreLista, filtro: Filtro): Promise<T[]> {
+    await this.refrescar(metodo)
+    return (await this.copias.lista(metodo)).filter((x) => LISTAS[metodo].filtro(x, filtro)) as T[]
+  }
+
+  private async refrescar(que: NombreLista | 'maestros'): Promise<void> {
     await this.listo
-    if (this.hayRed()) {
-      try {
-        const r = await this.aTiempo(llamar())
-        this.conRed()
-        await this.recordarLista(metodo, filtro, r)
-        return r
-      } catch (e) {
-        if (!esErrorDeRed(e)) throw e
-        this.sinRed()
-      }
+    if (!this.hayRed()) return
+    try {
+      const p = this.copias.ponerAlDia()
+      if (await this.copias.tiene(que)) {
+        await this.aTiempo(p).catch((e: unknown) => {
+          // Se dejó de esperar, pero sigue bajando: al terminar se avisa para que la pantalla se actualice.
+          if (esErrorDeRed(e)) this.avisarAlTerminar(p)
+          throw e
+        })
+      } else await p
+      this.conRed()
+    } catch (e) {
+      if (!esErrorDeRed(e)) throw e
+      this.sinRed()
     }
-    const conocidos = (await this.leerCopia<Doc[]>(`lista:${metodo}`)) ?? []
-    return conocidos.filter((x) => LISTAS[metodo].filtro(x, filtro)) as T[]
   }
 
-  /** Valor suelto (maestros, consecutivos): de la nube o la última copia. */
+  private readonly esperados = new WeakSet<Promise<boolean>>()
+  private avisarAlTerminar(p: Promise<boolean>): void {
+    if (this.esperados.has(p)) return
+    this.esperados.add(p)
+    p.then((huboCambios) => {
+      this.conRed()
+      if (huboCambios) this.avisar()
+    }, () => undefined)
+  }
+
+  /** Valor suelto (una orden, consecutivos): de la nube o la última copia. */
   private async valor<T>(clave: string, llamar: () => Promise<T>, sinCopia: () => Promise<T>): Promise<T> {
     await this.listo
     if (this.hayRed()) {
@@ -622,20 +861,17 @@ export class RepoConCola implements Repo {
    */
   async precargar(): Promise<void> {
     if (!this.hayRed()) return
-    await Promise.allSettled([
-      this.getMaestros(), this.listarCodigosBarras(), this.listarClientes(), this.listarVentas(),
-      this.listarAbonos(), this.listarMovimientosCaja(), this.listarCierresCaja(),
-      this.listarTraslados(), this.listarConteos(), this.listarMovimientosProducto(), this.listarIngresos(),
-      this.listarOrdenesCorte(),
-    ])
+    await this.listo
+    await this.copias.ponerAlDia().catch(() => undefined)
   }
 
   // ---------- Maestros ----------
 
-  getMaestros(): Promise<Maestros> {
-    return this.valor('getMaestros', () => this.interno.getMaestros(), async () => {
-      throw new ErrorSinSenal('Sin señal y este celular todavía no tiene el catálogo. Ábralo una vez con internet.')
-    })
+  async getMaestros(): Promise<Maestros> {
+    await this.refrescar('maestros')
+    const m = await this.copias.maestros()
+    if (!m) throw new ErrorSinSenal('Sin señal y este celular todavía no tiene el catálogo. Ábralo una vez con internet.')
+    return copia(m)
   }
   guardarTercero(t: Tercero) { return this.soloEnLinea(() => this.interno.guardarTercero(t)) }
   guardarReferencia(r: Referencia) { return this.soloEnLinea(() => this.interno.guardarReferencia(r)) }
@@ -659,11 +895,11 @@ export class RepoConCola implements Repo {
     return this.soloEnLinea(() => this.interno.reasignarSatelite(id, nuevoSateliteId, motivo, por))
   }
   listarOrdenesCorte(filtro?: Parameters<Repo['listarOrdenesCorte']>[0]): Promise<OrdenCorte[]> {
-    return this.lista('listarOrdenesCorte', filtro, () => this.interno.listarOrdenesCorte(filtro))
+    return this.lista('listarOrdenesCorte', filtro)
   }
   async getOrdenCorte(id: string): Promise<OrdenCorte | null> {
     const o = await this.valor<OrdenCorte | null>(`orden:${id}`, () => this.interno.getOrdenCorte(id), async () => {
-      const todas = (await this.leerCopia<OrdenCorte[]>('lista:listarOrdenesCorte')) ?? []
+      const todas = (await this.copias.lista('listarOrdenesCorte')) as unknown as OrdenCorte[]
       return todas.find((x) => x.id === id) ?? null
     })
     return o
@@ -671,34 +907,34 @@ export class RepoConCola implements Repo {
   async buscarPorCodigo(codigoSatelite: string): Promise<OrdenCorte | null> {
     const codigo = codigoSatelite.trim().toUpperCase()
     return this.valor<OrdenCorte | null>(`codigo:${codigo}`, () => this.interno.buscarPorCodigo(codigoSatelite), async () => {
-      const todas = (await this.leerCopia<OrdenCorte[]>('lista:listarOrdenesCorte')) ?? []
+      const todas = (await this.copias.lista('listarOrdenesCorte')) as unknown as OrdenCorte[]
       return todas.find((x) => x.codigoSatelite === codigo) ?? null
     })
   }
   registrarRemision(input: NuevaRemision) { return this.soloEnLinea(() => this.interno.registrarRemision(input)) }
   listarRemisiones(filtro?: { ordenCorteId?: string; terceroId?: string }): Promise<Remision[]> {
-    return this.lista('listarRemisiones', filtro, () => this.interno.listarRemisiones(filtro))
+    return this.lista('listarRemisiones', filtro)
   }
   registrarInspeccion(input: NuevaInspeccion) { return this.soloEnLinea(() => this.interno.registrarInspeccion(input)) }
   listarInspecciones(filtro?: { ordenCorteId?: string }): Promise<InspeccionCalidad[]> {
-    return this.lista('listarInspecciones', filtro, () => this.interno.listarInspecciones(filtro))
+    return this.lista('listarInspecciones', filtro)
   }
   registrarIngreso(input: NuevoIngreso) { return this.soloEnLinea(() => this.interno.registrarIngreso(input)) }
   listarIngresos(filtro?: { ordenCorteId?: string }): Promise<IngresoBodega[]> {
-    return this.lista('listarIngresos', filtro, () => this.interno.listarIngresos(filtro))
+    return this.lista('listarIngresos', filtro)
   }
   registrarRollos(rollos: NuevoRollo[]) { return this.soloEnLinea(() => this.interno.registrarRollos(rollos)) }
   listarRollos(filtro?: { telaId?: string }): Promise<RolloTela[]> {
-    return this.lista('listarRollos', filtro, () => this.interno.listarRollos(filtro))
+    return this.lista('listarRollos', filtro)
   }
   registrarMovimientoMaterial(input: NuevoMovimientoMaterial) {
     return this.soloEnLinea(() => this.interno.registrarMovimientoMaterial(input))
   }
   listarMovimientosMaterial(filtro?: { materialId?: string; ordenCorteId?: string }): Promise<MovimientoMaterial[]> {
-    return this.lista('listarMovimientosMaterial', filtro, () => this.interno.listarMovimientosMaterial(filtro))
+    return this.lista('listarMovimientosMaterial', filtro)
   }
   listarCodigosBarras(): Promise<CodigoBarras[]> {
-    return this.lista('listarCodigosBarras', undefined, () => this.interno.listarCodigosBarras())
+    return this.lista('listarCodigosBarras', undefined)
   }
   asignarCodigosBarras(skus: Sku[]) { return this.soloEnLinea(() => this.interno.asignarCodigosBarras(skus)) }
 
@@ -707,7 +943,7 @@ export class RepoConCola implements Repo {
   guardarCaja(c: Caja) { return this.soloEnLinea(() => this.interno.guardarCaja(c)) }
 
   async listarClientes(): Promise<Cliente[]> {
-    const base = await this.lista<Cliente>('listarClientes', undefined, () => this.interno.listarClientes())
+    const base = await this.lista<Cliente>('listarClientes', undefined)
     // Lo de la cola manda (es más nuevo): el último guardado de cada cliente reemplaza al de la nube.
     const porId = new Map(base.map((c) => [c.id, c]))
     for (const c of this.enCola<Cliente>('guardarCliente')) porId.set(c.id, c)
@@ -727,7 +963,7 @@ export class RepoConCola implements Repo {
   }
 
   async listarVentas(filtro?: Parameters<Repo['listarVentas']>[0]): Promise<Venta[]> {
-    const base = await this.lista<Venta>('listarVentas', filtro, () => this.interno.listarVentas(filtro))
+    const base = await this.lista<Venta>('listarVentas', filtro)
     const cola = this.enCola<Venta>('registrarVenta').filter((v) => LISTAS.listarVentas.filtro(v as unknown as Doc, filtro))
     return mezclar(base, cola, (v) => v.id)
   }
@@ -737,7 +973,7 @@ export class RepoConCola implements Repo {
   }
 
   async listarAbonos(filtro?: { clienteId?: string }): Promise<AbonoCartera[]> {
-    const base = await this.lista<AbonoCartera>('listarAbonos', filtro, () => this.interno.listarAbonos(filtro))
+    const base = await this.lista<AbonoCartera>('listarAbonos', filtro)
     const cola = this.enCola<AbonoCartera>('registrarAbono').filter((a) => LISTAS.listarAbonos.filtro(a as unknown as Doc, filtro))
     return mezclar(base, cola, (a) => a.id)
   }
@@ -747,7 +983,7 @@ export class RepoConCola implements Repo {
   }
 
   async listarMovimientosCaja(filtro?: { cajaPrefijo?: string; desde?: string; hasta?: string }): Promise<MovimientoCaja[]> {
-    const base = await this.lista<MovimientoCaja>('listarMovimientosCaja', filtro, () => this.interno.listarMovimientosCaja(filtro))
+    const base = await this.lista<MovimientoCaja>('listarMovimientosCaja', filtro)
     const cola = this.enCola<MovimientoCaja>('registrarMovimientoCaja')
       .filter((m) => LISTAS.listarMovimientosCaja.filtro(m as unknown as Doc, filtro))
     return mezclar(base, cola, (m) => m.id)
@@ -758,7 +994,7 @@ export class RepoConCola implements Repo {
   }
 
   async listarCierresCaja(filtro?: { cajaPrefijo?: string; desde?: string; hasta?: string }): Promise<CierreCaja[]> {
-    const base = await this.lista<CierreCaja>('listarCierresCaja', filtro, () => this.interno.listarCierresCaja(filtro))
+    const base = await this.lista<CierreCaja>('listarCierresCaja', filtro)
     const cola = this.enCola<CierreCaja>('registrarCierreCaja')
       .filter((c) => LISTAS.listarCierresCaja.filtro(c as unknown as Doc, filtro))
     return mezclar(base, cola, (c) => c.id)
@@ -770,7 +1006,7 @@ export class RepoConCola implements Repo {
 
   /** Traslado como lo ve este celular (copia + cola), para recibirlo sin señal. */
   private async trasladoLocal(id: string): Promise<Traslado | undefined> {
-    const conocidos = (await this.leerCopia<Traslado[]>('lista:listarTraslados')) ?? []
+    const conocidos = (await this.copias.lista('listarTraslados')) as unknown as Traslado[]
     const base = conocidos.find((t) => t.id === id) ??
       this.enCola<NuevoTraslado>('crearTraslado').map((t) => ({ ...t, estado: 'EN_CAMINO' as const })).find((t) => t.id === id)
     return base ? this.aplicarRecibos(base) : undefined
@@ -804,7 +1040,7 @@ export class RepoConCola implements Repo {
   async listarTraslados(filtro?: { bodega?: string; estado?: Traslado['estado'] }): Promise<Traslado[]> {
     // Se pide sin filtro de estado: un traslado que la nube ve EN_CAMINO puede estar RECIBIDO en la cola.
     const sinEstado = filtro?.estado ? { ...filtro, estado: undefined } : filtro
-    const base = await this.lista<Traslado>('listarTraslados', sinEstado, () => this.interno.listarTraslados(sinEstado))
+    const base = await this.lista<Traslado>('listarTraslados', sinEstado)
     const cola = this.enCola<NuevoTraslado>('crearTraslado').map((t) => ({ ...t, estado: 'EN_CAMINO' as const }))
     return mezclar(base, cola, (t) => t.id)
       .map((t) => this.aplicarRecibos(t))
@@ -816,7 +1052,7 @@ export class RepoConCola implements Repo {
   }
 
   async listarConteos(filtro?: { bodega?: string }): Promise<ConteoFisico[]> {
-    const base = await this.lista<ConteoFisico>('listarConteos', filtro, () => this.interno.listarConteos(filtro))
+    const base = await this.lista<ConteoFisico>('listarConteos', filtro)
     const cola = this.enCola<ConteoFisico>('registrarConteo').filter((c) => LISTAS.listarConteos.filtro(c as unknown as Doc, filtro))
     return mezclar(base, cola, (c) => c.id)
   }
@@ -855,7 +1091,7 @@ export class RepoConCola implements Repo {
   }
 
   async listarMovimientosProducto(filtro?: { bodega?: string; sku?: Sku }): Promise<MovimientoProducto[]> {
-    const base = await this.lista<MovimientoProducto>('listarMovimientosProducto', filtro, () => this.interno.listarMovimientosProducto(filtro))
+    const base = await this.lista<MovimientoProducto>('listarMovimientosProducto', filtro)
     const cola = (await this.movimientosEnCola()).filter((m) => LISTAS.listarMovimientosProducto.filtro(m as unknown as Doc, filtro))
     return [...base, ...cola]
   }
@@ -863,11 +1099,11 @@ export class RepoConCola implements Repo {
   async ultimosConsecutivos(cajaPrefijo: string): Promise<{ ventas: number; traslados: number }> {
     const caja = cajaPrefijo.trim().toUpperCase()
     const conocidos = async () => {
-      const ventas = (await this.leerCopia<Venta[]>('lista:listarVentas')) ?? []
-      const traslados = (await this.leerCopia<Traslado[]>('lista:listarTraslados')) ?? []
+      const ventas = (await this.copias.lista('listarVentas')) as unknown as Venta[]
+      const traslados = (await this.copias.lista('listarTraslados')) as unknown as Traslado[]
       return {
-        ventas: Math.max(0, ...ventas.filter((v) => v.cajaPrefijo === caja).map((v) => v.consecutivo)),
-        traslados: Math.max(0, ...traslados.filter((t) => t.cajaPrefijo === caja).map((t) => t.consecutivo)),
+        ventas: ventas.reduce((a, v) => (v.cajaPrefijo === caja ? Math.max(a, v.consecutivo) : a), 0),
+        traslados: traslados.reduce((a, t) => (t.cajaPrefijo === caja ? Math.max(a, t.consecutivo) : a), 0),
       }
     }
     const base = await this.valor(`consecutivos:${caja}`, () => this.interno.ultimosConsecutivos(caja), conocidos)

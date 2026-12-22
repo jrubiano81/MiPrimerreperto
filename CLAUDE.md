@@ -30,7 +30,7 @@ confección (satélites), tintorería y acabados. Todo el texto de la app en esp
     segunda tiene su propio precio. El stock de producto = ingresos + conteos/traslados − ventas + devoluciones que
     reingresan. Vender sin stock avisa, no bloquea.
 11. **Cambios y devoluciones**: con la venta original no se devuelve lo que no llevó, ni dos veces, ni por más de lo que
-    pagó. Cambiar prendas de una venta por mayor (llevando la misma cantidad o menos) sigue a precio por mayor. Si el
+    pagó. Sin la venta original entra a **precio por mayor** (solo el admin lo cambia). Cambiar prendas de una venta por mayor (llevando la misma cantidad o menos) sigue a precio por mayor. Si el
     cliente debe, la devolución se descuenta primero de su cuenta. Mismas reglas en `domain/ventas.ts` y en `0006`.
 
 ## Arquitectura
@@ -38,6 +38,9 @@ confección (satélites), tintorería y acabados. Todo el texto de la app en esp
   `types.ts` es el contrato: solo se AGREGA, nunca se renombra ni borra.
 - `app/src/data/` — interfaz `Repo` (`repo.ts`) y sus implementaciones: `localRepo.ts` (navegador) y
   `supabaseRepo.ts` (nube). Toda escritura valida con `domain` y lanza `RepoError`.
+- **Sincronización** (`0007` + `Copias` en `data/offline.ts`): el celular tiene copia de todo y baja solo las filas con
+  `cambio >= marca`. Tabla nueva que se muestre en la app: agregarla en `0007` (arreglo de tablas y `cambios_desde`), en
+  `LISTA_DE_TABLA` y `TABLAS` (`supabaseRepo.ts`), en `ListaSync` (`repo.ts`) y en `LISTAS` (`offline.ts`).
 - `app/src/ui/` — pantallas. `hooks.ts` (`useDatos`, `useUsuario`) y `format.ts` son compartidos.
   Las páginas viven en `ui/pages/<Nombre>.tsx` y se cargan solas por nombre desde `App.tsx`.
 - `supabase/` — esquema SQL, función atómica del consecutivo, seguridad por rol, semillas.

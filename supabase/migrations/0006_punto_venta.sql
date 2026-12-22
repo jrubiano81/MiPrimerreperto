@@ -477,6 +477,7 @@ declare
   v_rol      text;
   v_ori      public.ventas;
   v_quedan   integer;
+  v_mayor    bigint;
   l          record;
 begin
   v_rol := public.exigir_rol(array['admin', 'vendedor']);
@@ -537,6 +538,15 @@ begin
     if v_rol <> 'admin' and (l.e ->> 'cantidad')::int < 0 and (l.e ->> 'precio')::bigint > (l.e ->> 'precioLista')::bigint then
       raise exception '%: la devolución no puede pasar de %.', l.e ->> 'sku', public._pesos((l.e ->> 'precioLista')::bigint)
         using hint = 'lineas';
+    end if;
+    -- Sin la venta original se recibe a precio por mayor (o el de segunda): así nadie devuelve por más de lo que pagó.
+    if v_rol <> 'admin' and (l.e ->> 'cantidad')::int < 0 and coalesce(p ->> 'ventaOrigenId', '') = '' then
+      select case when l.e ->> 'calidad' = 'SEGUNDA' and coalesce(r.precio_segunda, 0) > 0 then r.precio_segunda else r.precio_mayor end
+        into v_mayor from public.referencias r where r.cod = l.e ->> 'referenciaCod';
+      if (l.e ->> 'precio')::bigint > v_mayor then
+        raise exception 'Sin la venta original, % se recibe a precio por mayor (%). Solo un administrador lo cambia.',
+          l.e ->> 'sku', public._pesos(v_mayor) using hint = 'lineas';
+      end if;
     end if;
     v_total := v_total + (l.e ->> 'cantidad')::bigint * (l.e ->> 'precio')::bigint;
   end loop;

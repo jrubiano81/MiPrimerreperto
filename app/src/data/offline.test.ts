@@ -3,8 +3,8 @@ import type {
   AbonoCartera, Cliente, ConteoFisico, LineaSku, Maestros, MovimientoProducto, NuevaVenta, NuevoAbono, NuevoConteo,
   NuevoTraslado, Traslado, Venta,
 } from '../domain/types'
-import { AlmacenMemoria, conRespaldo, ErrorSinSenal, esErrorDeRed, MENSAJE_SOLO_EN_LINEA, RepoConCola } from './offline'
-import { RepoError, type Repo } from './repo'
+import { AlmacenMemoria, conRespaldo, type Almacen, ErrorSinSenal, esErrorDeRed, MENSAJE_SOLO_EN_LINEA, RepoConCola } from './offline'
+import { RepoError, type ListaSync, type Repo, type RepoNube } from './repo'
 
 // ---------------------------------------------------------------- Repo falso (la "nube")
 
@@ -26,6 +26,40 @@ class Nube {
   avisos: (() => void)[] = []
   maestros: Maestros = { terceros: [], referencias: [], tonos: [], telas: [], insumos: [], cajas: [] }
 
+  /** Quién está usando la nube (usuario y rol). */
+  quien = 'andrea|vendedor'
+  /** Filas que bajó el celular y lista que falla (para probar bajadas a medias). */
+  bajadas: string[] = []
+  fallaLista?: ListaSync
+  /** Número de cambio de cada fila, como la columna `cambio` de la base. */
+  reloj = 1
+  private readonly filas = new Map<string, { json: string; cambio: number; borrado?: boolean }>()
+
+  tablas(): Partial<Record<ListaSync, { id: string }[]>> {
+    return {
+      listarVentas: [...this.ventas.values()], listarAbonos: [...this.abonos.values()], listarClientes: [...this.clientes.values()],
+      listarTraslados: [...this.traslados.values()], listarConteos: [...this.conteos.values()], listarMovimientosProducto: this.movimientos,
+    }
+  }
+  /** Le pone número a lo que cambió (lo que en la base hacen los triggers). */
+  numerar(): void {
+    const n = ++this.reloj
+    const vivas = new Set<string>()
+    const ver = (k: string, x: unknown) => {
+      vivas.add(k)
+      const json = JSON.stringify(x)
+      if (this.filas.get(k)?.json !== json) this.filas.set(k, { json, cambio: n })
+    }
+    for (const [lista, docs] of Object.entries(this.tablas())) for (const d of docs) ver(`${lista}|${d.id}`, d)
+    ver('maestros|', this.maestros)
+    for (const [k, f] of this.filas) if (!vivas.has(k) && !f.borrado) this.filas.set(k, { json: '', cambio: n, borrado: true })
+    this.reloj = n + 1
+  }
+  cambios(desde: number): { lista: string; id: string; borrado: boolean }[] {
+    return [...this.filas].filter(([, f]) => f.cambio >= desde)
+      .map(([k, f]) => ({ lista: k.split('|')[0], id: k.split('|')[1], borrado: !!f.borrado }))
+  }
+
   red(): void {
     if (this.caida) throw new TypeError('Failed to fetch')
   }
@@ -42,18 +76,27 @@ class Nube {
 }
 
 /** El Repo de la "nube" falsa (solo lo que usan las pruebas; lo demás lanza error). */
-function repoFalso(n: Nube): Repo {
-    const impl: Partial<Repo> = {
-      async getMaestros() { n.red(); return structuredClone(n.maestros) },
-      async listarVentas(f) {
+function repoFalso(n: Nube): RepoNube {
+    const impl: Partial<RepoNube> = {
+      async cambiosDesde(desde) {
         n.red()
-        return [...n.ventas.values()].filter((v) => (!f?.cajaPrefijo || v.cajaPrefijo === f.cajaPrefijo) && (!f?.desde || v.fecha >= f.desde))
+        n.numerar()
+        const c = desde === undefined ? [] : n.cambios(desde)
+        const de = (borrado: boolean) => c.filter((x) => x.lista !== 'maestros' && x.borrado === borrado)
+        return {
+          hasta: n.reloj, quien: n.quien, listas: [...new Set(de(false).map((x) => x.lista as ListaSync))],
+          maestros: c.some((x) => x.lista === 'maestros'), borrados: de(true).map((x) => ({ lista: x.lista as ListaSync, id: x.id })),
+        }
       },
-      async listarAbonos() { n.red(); return [...n.abonos.values()] },
-      async listarClientes() { n.red(); return [...n.clientes.values()] },
-      async listarTraslados() { n.red(); return [...n.traslados.values()] },
-      async listarConteos() { n.red(); return [...n.conteos.values()] },
-      async listarMovimientosProducto() { n.red(); return [...n.movimientos] },
+      async listarCambios(lista, desde) {
+        n.red()
+        if (n.fallaLista === lista) throw new TypeError('Failed to fetch')
+        const ids = desde === undefined ? undefined : new Set(n.cambios(desde).filter((x) => x.lista === lista).map((x) => x.id))
+        const filas = (n.tablas()[lista] ?? []).filter((d) => !ids || ids.has(d.id))
+        n.bajadas.push(...filas.map((d) => `${lista} ${(d as { codigo?: string }).codigo ?? d.id}`))
+        return structuredClone(filas)
+      },
+      async getMaestros() { n.red(); return structuredClone(n.maestros) },
       async ultimosConsecutivos(caja) {
         n.red()
         return { ventas: Math.max(0, ...[...n.ventas.values()].filter((v) => v.cajaPrefijo === caja).map((v) => v.consecutivo)), traslados: 0 }
@@ -108,7 +151,7 @@ function repoFalso(n: Nube): Repo {
         if (k in t) return t[k as keyof Repo]
         return () => { throw new Error(`método no usado en la prueba: ${String(k)}`) }
       },
-    }) as Repo
+    }) as RepoNube
 }
 
 // ---------------------------------------------------------------- Ayudantes
@@ -169,7 +212,8 @@ describe('no perder ventas', () => {
     const principal = new AlmacenMemoria()
     const respaldo = new AlmacenMemoria()
     let lleno = false
-    const flojo = {
+    const flojo: Almacen = {
+      guardarVarios: (e) => principal.guardarVarios(e),
       leer: (k: string) => principal.leer(k), borrar: (k: string) => principal.borrar(k),
       guardar: async (k: string, v: string) => { if (lleno) throw new Error('QuotaExceededError'); await principal.guardar(k, v) },
     }
@@ -426,6 +470,147 @@ describe('RepoConCola: lecturas con copia', () => {
     expect(nube.llegadas.slice(0, 2)).toEqual([t.id, `recibo:${t.id}`])
     expect(nube.traslados.get(t.id)?.estado).toBe('RECIBIDO')
     expect(repo.estadoSync().pendientes).toBe(0)
+  })
+})
+
+describe('RepoConCola: baja solo lo que cambió', () => {
+  const llenar = (nube: Nube, n: number) => {
+    for (let i = 1; i <= n; i++) {
+      const v = venta(i, { fecha: `2026-11-${String((i % 28) + 1).padStart(2, '0')}` })
+      nube.ventas.set(v.id, { ...v, sincronizadoEn: 'x' })
+    }
+  }
+
+  it('la primera vez baja todo; después, solo lo nuevo, lo cambiado y lo borrado (también al volver a abrir)', async () => {
+    const { repo, nube, almacen } = armar()
+    llenar(nube, 50)
+    const m = (id: string): MovimientoProducto => ({ ...linea('PT-SK-10-NG', 1), tono: 'NG', id, fecha: '2026-12-12', tipo: 'AJUSTE', bodega: 'BODEGA', registradoPor: 'x', creadoEn: id })
+    nube.movimientos = [m('a'), m('b')]
+    expect(await repo.listarVentas()).toHaveLength(50)
+    expect(nube.bajadas).toHaveLength(52)
+    nube.bajadas = []
+    await repo.listarVentas()
+    expect(nube.bajadas).toEqual([])
+
+    const otra = venta(51, { codigo: 'M2-0051', cajaPrefijo: 'M2' })
+    nube.ventas.set(otra.id, { ...otra, sincronizadoEn: 'x' })
+    const [primera] = nube.ventas.values()
+    nube.ventas.set(primera.id, { ...primera, anulada: { fecha: 'x', motivo: 'x', por: 'x' } })
+    nube.movimientos = [m('b')]
+    const lista = await repo.listarVentas()
+    expect(nube.bajadas.sort()).toEqual(['listarVentas M1-0001', 'listarVentas M2-0051'])
+    expect(lista).toHaveLength(51)
+    expect(lista.find((v) => v.id === primera.id)?.anulada).toBeDefined()
+    expect((await repo.listarMovimientosProducto()).map((x) => x.id)).toEqual(['b'])
+
+    nube.bajadas = []
+    const b = armar(nube, almacen)
+    expect(await b.repo.listarVentas()).toEqual(await repo.listarVentas())
+    expect(nube.bajadas).toEqual([])
+    b.conSenal(false)
+    const c = armar(nube, almacen)
+    c.conSenal(false)
+    expect(await c.repo.listarVentas()).toHaveLength(51)
+    expect((await c.repo.listarMovimientosProducto()).map((x) => x.id)).toEqual(['b'])
+  })
+
+  it('16 pantallas a la vez hacen una sola consulta', async () => {
+    const { repo, nube } = armar()
+    let veces = 0
+    const f = repo.interno.cambiosDesde
+    repo.interno.cambiosDesde = (d) => { veces += 1; return f(d) }
+    await Promise.all([repo.getMaestros(), repo.listarVentas(), repo.listarAbonos(), repo.listarClientes(), repo.listarTraslados()])
+    expect(veces).toBe(1)
+    expect(nube.caida).toBe(false)
+  })
+
+  it('una bajada que se corta a la mitad no pierde nada: lo que faltó se pide la próxima vez', async () => {
+    const { repo, nube, almacen } = armar()
+    llenar(nube, 3)
+    nube.fallaLista = 'listarVentas'
+    await repo.listarClientes()
+    nube.fallaLista = undefined
+    expect(await repo.listarVentas()).toHaveLength(3)
+
+    const v = venta(4)
+    const c: Cliente = { id: uuid(), nombre: 'Marta', tipo: 'DETAL', activo: true, creadoEn: 'x' }
+    nube.ventas.set(v.id, { ...v, sincronizadoEn: 'x' })
+    nube.clientes.set(c.id, c)
+    nube.fallaLista = 'listarVentas'
+    expect(await repo.listarClientes()).toHaveLength(1)
+    nube.fallaLista = undefined
+    expect(await armar(nube, almacen).repo.listarVentas()).toHaveLength(4) // se cerró la app justo ahí
+    expect(await repo.listarVentas()).toHaveLength(4)
+  })
+
+  it('una venta guardada mientras baja el historial no se pierde de la copia', async () => {
+    const { repo, nube, conSenal } = armar()
+    llenar(nube, 2)
+    const f = repo.interno.listarCambios
+    let soltar = () => {}
+    const espera = new Promise<void>((r) => { soltar = r })
+    repo.interno.listarCambios = async (l, d) => { const r = await f(l, d); if (l === 'listarVentas') await espera; return r }
+    const p = repo.listarVentas()
+    await new Promise((r) => setTimeout(r, 20))
+    await repo.registrarVenta(venta(3))
+    soltar()
+    await p
+    conSenal(false)
+    expect((await repo.listarVentas()).map((x) => x.codigo)).toContain('M1-0003')
+    expect((await repo.ultimosConsecutivos('M1')).ventas).toBe(3)
+  })
+
+  it('si entra otro usuario no hereda lo que veía el anterior; si restauran la base, baja todo otra vez', async () => {
+    const { repo, nube, almacen } = armar()
+    llenar(nube, 2)
+    await repo.listarVentas()
+    nube.quien = 'otra|bodega'
+    nube.fallaLista = 'listarVentas'
+    expect(await repo.listarVentas()).toEqual([])
+    expect(await armar(nube, almacen).repo.listarVentas()).toEqual([])
+    nube.fallaLista = undefined
+    expect(await repo.listarVentas()).toHaveLength(2)
+
+    const [una] = nube.ventas.keys()
+    const viejo = nube.ventas.get(una)!
+    const restaurada = new Nube() // la marca vuelve a empezar
+    restaurada.quien = nube.quien
+    restaurada.ventas.set(una, viejo)
+    nube.reloj = 1000
+    await repo.listarVentas()
+    expect(await armar(restaurada, almacen).repo.listarVentas()).toHaveLength(1)
+  })
+
+  it('con muchos cambios sueltos los junta con la base', async () => {
+    const { repo, nube, almacen } = armar()
+    await repo.listarVentas()
+    llenar(nube, 299)
+    await repo.listarVentas()
+    expect(almacen.datos.get('sync:base:listarVentas')).toBe('[]')
+    llenar(nube, 2)
+    await repo.listarVentas()
+    expect(JSON.parse(almacen.datos.get('sync:base:listarVentas')!)).toHaveLength(301)
+    expect(almacen.datos.has('sync:cambios:listarVentas')).toBe(false)
+    expect(await armar(nube, almacen).repo.listarVentas()).toHaveLength(301)
+  })
+
+  it('con señal muy lenta muestra la copia y avisa cuando termina de bajar', async () => {
+    const nube = new Nube()
+    llenar(nube, 1)
+    const repo = new RepoConCola(repoFalso(nube), {
+      almacen: new AlmacenMemoria(), enLinea: () => true, intervaloMs: 0, escucharEventos: false, precargarAlIniciar: false, esperaMs: 20,
+    })
+    abiertos.push(repo)
+    const f = repo.interno.listarCambios
+    repo.interno.listarCambios = async (l, d) => { await new Promise((r) => setTimeout(r, 60)); return f(l, d) }
+    expect(await repo.listarVentas()).toHaveLength(1) // la primera vez espera lo que haga falta
+    llenar(nube, 1)
+    let avisos = 0
+    repo.suscribir(() => { avisos += 1 })
+    expect(await repo.listarVentas()).toHaveLength(1)
+    await new Promise((r) => setTimeout(r, 90))
+    expect(avisos).toBe(1)
+    expect(await repo.listarVentas()).toHaveLength(2)
   })
 })
 

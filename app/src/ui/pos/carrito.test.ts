@@ -59,6 +59,12 @@ describe('carrito', () => {
     expect(c.tipo).toBe('DETAL')
   })
 
+  it('devolución sin recibo: entra a precio por mayor aunque la venta vaya al detal', () => {
+    const c = agregar(carritoVacio(), sk('10'), m, -1)
+    expect(c.items[0]).toMatchObject({ cantidad: -1, precioLista: 42000, precio: 42000 })
+    expect(total(agregar(c, sk('12'), m).items)).toBe(104990 - 42000)
+  })
+
   it('devolución de quien debe: primero se descuenta de la cuenta', () => {
     expect(pagosVenta(pagosIniciales(-100000, 60000), -100000)).toEqual([{ medio: 'CREDITO', valor: -60000 }, { medio: 'EFECTIVO', valor: -40000 }])
     expect(pagosVenta(pagosIniciales(-100000, 0), -100000)).toEqual([{ medio: 'EFECTIVO', valor: -100000 }])

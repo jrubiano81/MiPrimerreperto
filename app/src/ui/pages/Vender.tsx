@@ -253,7 +253,7 @@ function PantallaVender({ datos, caja, usuario }: { datos: Datos; caja: Caja; us
       {items.length === 0 && <p className="muted" style={{ textAlign: 'center' }}>Escanee la primera prenda para empezar.</p>}
       {errDevolucion.map((e) => <p key={e} className="err">{e}</p>)}
       <CarritoLista
-        items={items} maestros={maestros} stock={stock} bodega={caja.bodega} puedeCambiarPrecio={esAdmin} conOrigen={!!origen}
+        items={items} maestros={maestros} stock={stock} bodega={caja.bodega} puedeCambiarPrecio={esAdmin}
         onCantidad={(k, d) => cambiarCarrito((x) => cambiarCantidad(x, k, d, maestros))}
         onQuitar={(k) => cambiarCarrito((x) => quitar(x, k, maestros))}
         onEditar={(k, cambios) => cambiarCarrito((x) => editar(x, k, cambios))}

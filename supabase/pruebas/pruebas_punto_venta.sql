@@ -148,6 +148,11 @@ select pg_temp.debe_fallar($$select registrar_venta(pg_temp.dev('PT-SK-12-NG', 1
 select pg_temp.debe_fallar($$select registrar_venta(pg_temp.dev('PT-SK-10-NG', 1, 120000))$$, 'máximo a lo que pagó');
 select pg_temp.debe_fallar($$select registrar_venta(jsonb_set(pg_temp.dev('PT-SK-10-NG', 1, 100000) - 'ventaOrigenId', '{lineas,0,precioLista}', '90000'))$$,
   'la devolución no puede pasar de $90.000');
+-- Sin la venta original (sin recibo): máximo a precio por mayor; solo el admin paga más.
+select pg_temp.debe_fallar($$select registrar_venta(pg_temp.dev('PT-SK-10-NG', 1, 42001) - 'ventaOrigenId')$$, 'se recibe a precio por mayor ($42.000)');
+begin;
+select pg_temp.igual((registrar_venta(pg_temp.dev('PT-SK-10-NG', 1, 42000) - 'ventaOrigenId')).total, -42000, 'sin recibo a precio por mayor');
+rollback;
 
 -- Anular: solo admin.
 select pg_temp.debe_fallar($$select anular_venta('a0000000-0000-4000-8000-000000000002', 'error', 'Andrea')$$, 'no tiene permiso');

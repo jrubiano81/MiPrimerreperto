@@ -8,7 +8,7 @@
  * - NUNCA guarda llamadas a Supabase (otro origen) ni nada que no sea GET: los datos los maneja data/offline.ts.
  * - Al cambiar VERSION se borran las copias viejas.
  */
-const VERSION = 'v4.3'
+const VERSION = 'v4.4'
 const CACHE = `df-erp-${VERSION}`
 const BASICOS = [
   '/', '/index.html', '/favicon.svg', '/icons.svg', '/manifest.webmanifest',

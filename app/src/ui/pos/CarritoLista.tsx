@@ -12,10 +12,8 @@ export function CarritoLista(props: {
   maestros: Maestros
   stock: Map<Sku, number>
   bodega: string
-  /** Solo el administrador cambia precios (la vendedora no rebaja). Devolución sin venta original: la vendedora la puede bajar a lo que pagó. */
+  /** Solo el administrador cambia precios, también el de una devolución sin la venta original (entra a precio por mayor). */
   puedeCambiarPrecio?: boolean
-  /** Se sabe cuál fue la venta original: lo devuelto ya va a lo que pagó y la vendedora no lo cambia. */
-  conOrigen?: boolean
   onCantidad: (clave: string, delta: number) => void
   onQuitar: (clave: string) => void
   onEditar: (clave: string, cambios: Partial<ItemCarrito>) => void
@@ -56,14 +54,11 @@ function Fila(props: Parameters<typeof CarritoLista>[0] & { i: ItemCarrito }) {
           <button type="button" className={`btn ${s.btnRed}`} aria-label={`Más ${nombre}`} onClick={() => props.onCantidad(k, 1)}>+</button>
         </div>
         <div className={s.der}>
-          {props.puedeCambiarPrecio !== false || (dev && !props.conOrigen) ? (
+          {props.puedeCambiarPrecio !== false ? (
             <input
               className={s.precio} aria-label={`Precio ${nombre}`} inputMode="numeric"
               value={`$ ${i.precio.toLocaleString('es-CO')}`}
-              onChange={(e) => {
-                const p = plata(e.target.value)
-                props.onEditar(k, { precio: dev && props.puedeCambiarPrecio === false ? Math.min(p, i.precioLista) : p })
-              }}
+              onChange={(e) => props.onEditar(k, { precio: plata(e.target.value) })}
             />
           ) : (
             <div className={s.precio} aria-label={`Precio ${nombre}`}>{money(i.precio)}</div>

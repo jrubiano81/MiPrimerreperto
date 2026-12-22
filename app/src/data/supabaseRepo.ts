@@ -20,10 +20,10 @@ import {
 } from '../domain/validaciones'
 import { validarVenta } from '../domain/ventas'
 import { ErrorSinSenal, esErrorDeRed } from './offline'
-import { RepoError, type Repo } from './repo'
+import { RepoError, type CambiosNube, type ListaSync, type Repo, type RepoNube } from './repo'
 
 /**
- * Capa de datos en la nube (Supabase). Esquema en supabase/migrations (0001…0006).
+ * Capa de datos en la nube (Supabase). Esquema en supabase/migrations (0001…0007).
  * - Las filas de la base van en snake_case; la app usa camelCase (types.ts). Los campos jsonb
  *   (curva, trazo, lineas, tarifas, ficha…) se guardan tal cual, ya en camelCase.
  * - Toda escritura valida primero con src/domain y lanza RepoError.
@@ -499,11 +499,33 @@ const esFecha = (f: string | undefined): boolean => !!f && /^\d{4}-\d{2}-\d{2}$/
 
 let contadorCanales = 0
 
-export class SupabaseRepo implements Repo {
+/** Con señal débil una petición se queda colgada para siempre: a los 30 s se corta y cuenta como falta de señal. */
+const LIMITE_PETICION_MS = 30_000
+const fetchConLimite: typeof fetch = (que, init) => {
+  if (init?.signal) return fetch(que, init)
+  const corte = new AbortController()
+  setTimeout(() => corte.abort(), LIMITE_PETICION_MS)
+  return fetch(que, { ...init, signal: corte.signal })
+}
+
+/** Tabla → lista de la app. Las que no están aquí son maestros (viajan juntos en getMaestros). */
+const LISTA_DE_TABLA: Record<string, ListaSync> = {
+  ordenes_corte: 'listarOrdenesCorte', remisiones: 'listarRemisiones', inspecciones_calidad: 'listarInspecciones',
+  ingresos_bodega: 'listarIngresos', rollos_tela: 'listarRollos', movimientos_material: 'listarMovimientosMaterial',
+  codigos_barras: 'listarCodigosBarras', clientes: 'listarClientes', ventas: 'listarVentas', abonos: 'listarAbonos',
+  movimientos_caja: 'listarMovimientosCaja', cierres_caja: 'listarCierresCaja', traslados: 'listarTraslados',
+  conteos: 'listarConteos', movimientos_producto: 'listarMovimientosProducto',
+}
+
+export class SupabaseRepo implements RepoNube {
   readonly cliente: SupabaseClient
 
+  private readonly url: string
+
   constructor(url: string, anonKey: string) {
+    this.url = url
     this.cliente = createClient(url, anonKey, {
+      global: { fetch: fetchConLimite },
       auth: { persistSession: true, autoRefreshToken: true },
     })
   }
@@ -557,9 +579,14 @@ export class SupabaseRepo implements Repo {
   }
 
   /** Costos (solo admin; para los demás el mapa sale vacío). Clave: id de la fila. */
-  private async costos(tabla: 'TELA' | 'TONO' | 'INSUMO' | 'ROLLO' | 'MOVIMIENTO'): Promise<Map<string, number>> {
-    const filas = await todas((a, b) =>
-      this.cliente.from('costos').select('id,costo').eq('tabla', tabla).order('id').range(a, b))
+  private async costos(tabla: 'ROLLO' | 'MOVIMIENTO', de?: Fila[]): Promise<Map<string, number>> {
+    if (de?.length === 0) return new Map()
+    const ids = de && de.length <= 100 ? de.map((f) => String(f.id)) : undefined
+    const filas = await todas((a, b) => {
+      let q = this.cliente.from('costos').select('id,costo').eq('tabla', tabla)
+      if (ids) q = q.in('id', ids)
+      return q.order('id').range(a, b)
+    })
     return new Map(filas.map((f) => [String(f.id), Number(f.costo)]))
   }
 
@@ -784,7 +811,7 @@ export class SupabaseRepo implements Repo {
   }
 
   async listarOrdenesCorte(
-    filtro: { sateliteId?: string; desde?: string; hasta?: string; incluirAnuladas?: boolean } = {},
+    filtro: { sateliteId?: string; desde?: string; hasta?: string; incluirAnuladas?: boolean; cambio?: number } = {},
   ): Promise<OrdenCorte[]> {
     await this.exigirSesion()
     const filas = await todas((a, b) => {
@@ -793,6 +820,7 @@ export class SupabaseRepo implements Repo {
       if (filtro.desde) q = q.gte('fecha', filtro.desde)
       if (filtro.hasta) q = q.lte('fecha', filtro.hasta)
       if (!filtro.incluirAnuladas) q = q.is('anulada', null)
+      if (filtro.cambio !== undefined) q = q.gte('cambio', filtro.cambio)
       return q.order('numero', { ascending: false }).range(a, b)
     })
     return filas.map(aOrden)
@@ -836,12 +864,13 @@ export class SupabaseRepo implements Repo {
     return aRemision(data as Fila)
   }
 
-  async listarRemisiones(filtro: { ordenCorteId?: string; terceroId?: string } = {}): Promise<Remision[]> {
+  async listarRemisiones(filtro: { ordenCorteId?: string; terceroId?: string; cambio?: number } = {}): Promise<Remision[]> {
     await this.exigirSesion()
     const filas = await todas((a, b) => {
       let q = this.cliente.from('remisiones').select('*')
       if (filtro.ordenCorteId) q = q.eq('orden_corte_id', filtro.ordenCorteId)
       if (filtro.terceroId) q = q.eq('tercero_id', filtro.terceroId)
+      if (filtro.cambio !== undefined) q = q.gte('cambio', filtro.cambio)
       return q.order('numero', { ascending: true }).range(a, b)
     })
     return filas.map(aRemision)
@@ -876,11 +905,12 @@ export class SupabaseRepo implements Repo {
     return aInspeccion(data as Fila)
   }
 
-  async listarInspecciones(filtro: { ordenCorteId?: string } = {}): Promise<InspeccionCalidad[]> {
+  async listarInspecciones(filtro: { ordenCorteId?: string; cambio?: number } = {}): Promise<InspeccionCalidad[]> {
     await this.exigirSesion()
     const filas = await todas((a, b) => {
       let q = this.cliente.from('inspecciones_calidad').select('*')
       if (filtro.ordenCorteId) q = q.eq('orden_corte_id', filtro.ordenCorteId)
+      if (filtro.cambio !== undefined) q = q.gte('cambio', filtro.cambio)
       return q.order('creado_en', { ascending: true }).order('id').range(a, b)
     })
     return filas.map(aInspeccion)
@@ -902,11 +932,12 @@ export class SupabaseRepo implements Repo {
     return aIngreso(data as Fila)
   }
 
-  async listarIngresos(filtro: { ordenCorteId?: string } = {}): Promise<IngresoBodega[]> {
+  async listarIngresos(filtro: { ordenCorteId?: string; cambio?: number } = {}): Promise<IngresoBodega[]> {
     await this.exigirSesion()
     const filas = await todas((a, b) => {
       let q = this.cliente.from('ingresos_bodega').select('*')
       if (filtro.ordenCorteId) q = q.eq('orden_corte_id', filtro.ordenCorteId)
+      if (filtro.cambio !== undefined) q = q.gte('cambio', filtro.cambio)
       return q.order('creado_en', { ascending: true }).order('id').range(a, b)
     })
     return filas.map(aIngreso)
@@ -940,16 +971,15 @@ export class SupabaseRepo implements Repo {
     return ((data ?? []) as Fila[]).map((f) => aRollo(f))
   }
 
-  async listarRollos(filtro: { telaId?: string } = {}): Promise<RolloTela[]> {
+  async listarRollos(filtro: { telaId?: string; cambio?: number } = {}): Promise<RolloTela[]> {
     await this.exigirSesion()
-    const [filas, costos] = await Promise.all([
-      todas((a, b) => {
-        let q = this.cliente.from('rollos_tela').select(COLS_ROLLO)
-        if (filtro.telaId) q = q.eq('tela_id', filtro.telaId)
-        return q.order('numero', { ascending: true }).range(a, b)
-      }),
-      this.costos('ROLLO'),
-    ])
+    const filas = await todas((a, b) => {
+      let q = this.cliente.from('rollos_tela').select(COLS_ROLLO)
+      if (filtro.telaId) q = q.eq('tela_id', filtro.telaId)
+      if (filtro.cambio !== undefined) q = q.gte('cambio', filtro.cambio)
+      return q.order('numero', { ascending: true }).range(a, b)
+    })
+    const costos = await this.costos('ROLLO', filtro.cambio === undefined ? undefined : filas)
     return filas.map((f) => aRollo(f, costos.get(String(f.id))))
   }
 
@@ -965,26 +995,28 @@ export class SupabaseRepo implements Repo {
     return aMovimiento(data as Fila)
   }
 
-  async listarMovimientosMaterial(filtro: { materialId?: string; ordenCorteId?: string } = {}): Promise<MovimientoMaterial[]> {
+  async listarMovimientosMaterial(filtro: { materialId?: string; ordenCorteId?: string; cambio?: number } = {}): Promise<MovimientoMaterial[]> {
     await this.exigirSesion()
-    const [filas, costos] = await Promise.all([
-      todas((a, b) => {
-        let q = this.cliente.from('movimientos_material').select(COLS_MOV)
-        if (filtro.materialId) q = q.eq('material_id', filtro.materialId)
-        if (filtro.ordenCorteId) q = q.eq('orden_corte_id', filtro.ordenCorteId)
-        return q.order('numero', { ascending: true }).range(a, b)
-      }),
-      this.costos('MOVIMIENTO'),
-    ])
+    const filas = await todas((a, b) => {
+      let q = this.cliente.from('movimientos_material').select(COLS_MOV)
+      if (filtro.materialId) q = q.eq('material_id', filtro.materialId)
+      if (filtro.ordenCorteId) q = q.eq('orden_corte_id', filtro.ordenCorteId)
+      if (filtro.cambio !== undefined) q = q.gte('cambio', filtro.cambio)
+      return q.order('numero', { ascending: true }).range(a, b)
+    })
+    const costos = await this.costos('MOVIMIENTO', filtro.cambio === undefined ? undefined : filas)
     return filas.map((f) => aMovimiento(f, costos.get(String(f.id))))
   }
 
   // ---------- Códigos de barras ----------
 
-  async listarCodigosBarras(): Promise<CodigoBarras[]> {
+  async listarCodigosBarras(filtro: { cambio?: number } = {}): Promise<CodigoBarras[]> {
     await this.exigirSesion()
-    const filas = await todas((a, b) =>
-      this.cliente.from('codigos_barras').select('sku,codigo,creado_en').order('codigo', { ascending: true }).range(a, b))
+    const filas = await todas((a, b) => {
+      let q = this.cliente.from('codigos_barras').select('sku,codigo,creado_en')
+      if (filtro.cambio !== undefined) q = q.gte('cambio', filtro.cambio)
+      return q.order('codigo', { ascending: true }).range(a, b)
+    })
     return filas.map(aCodigo)
   }
 
@@ -1021,9 +1053,13 @@ export class SupabaseRepo implements Repo {
     return aCaja(data as Fila)
   }
 
-  async listarClientes(): Promise<Cliente[]> {
+  async listarClientes(filtro: { cambio?: number } = {}): Promise<Cliente[]> {
     await this.exigirSesion()
-    const filas = await todas((a, b) => this.cliente.from('clientes').select('*').order('nombre').order('id').range(a, b))
+    const filas = await todas((a, b) => {
+      let q = this.cliente.from('clientes').select('*')
+      if (filtro.cambio !== undefined) q = q.gte('cambio', filtro.cambio)
+      return q.order('nombre').order('id').range(a, b)
+    })
     return filas.map(aCliente)
   }
 
@@ -1080,7 +1116,7 @@ export class SupabaseRepo implements Repo {
   }
 
   async listarVentas(
-    filtro: { desde?: string; hasta?: string; bodega?: string; cajaPrefijo?: string; clienteId?: string } = {},
+    filtro: { desde?: string; hasta?: string; bodega?: string; cajaPrefijo?: string; clienteId?: string; cambio?: number } = {},
   ): Promise<Venta[]> {
     await this.exigirSesion()
     const filas = await todas((a, b) => {
@@ -1090,6 +1126,7 @@ export class SupabaseRepo implements Repo {
       if (filtro.bodega) q = q.eq('bodega', filtro.bodega)
       if (filtro.cajaPrefijo) q = q.eq('caja_prefijo', filtro.cajaPrefijo)
       if (filtro.clienteId) q = q.eq('cliente_id', filtro.clienteId)
+      if (filtro.cambio !== undefined) q = q.gte('cambio', filtro.cambio)
       return q.order('fecha', { ascending: true }).order('creado_en', { ascending: true }).order('id').range(a, b)
     })
     return filas.map(aVenta)
@@ -1106,11 +1143,12 @@ export class SupabaseRepo implements Repo {
     return aAbono(data as Fila)
   }
 
-  async listarAbonos(filtro: { clienteId?: string } = {}): Promise<AbonoCartera[]> {
+  async listarAbonos(filtro: { clienteId?: string; cambio?: number } = {}): Promise<AbonoCartera[]> {
     await this.exigirSesion()
     const filas = await todas((a, b) => {
       let q = this.cliente.from('abonos').select('*')
       if (filtro.clienteId) q = q.eq('cliente_id', filtro.clienteId)
+      if (filtro.cambio !== undefined) q = q.gte('cambio', filtro.cambio)
       return q.order('fecha', { ascending: true }).order('creado_en', { ascending: true }).order('id').range(a, b)
     })
     return filas.map(aAbono)
@@ -1128,13 +1166,14 @@ export class SupabaseRepo implements Repo {
     return aMovCaja(data as Fila)
   }
 
-  async listarMovimientosCaja(filtro: { cajaPrefijo?: string; desde?: string; hasta?: string } = {}): Promise<MovimientoCaja[]> {
+  async listarMovimientosCaja(filtro: { cajaPrefijo?: string; desde?: string; hasta?: string; cambio?: number } = {}): Promise<MovimientoCaja[]> {
     await this.exigirSesion()
     const filas = await todas((a, b) => {
       let q = this.cliente.from('movimientos_caja').select('*')
       if (filtro.cajaPrefijo) q = q.eq('caja_prefijo', filtro.cajaPrefijo)
       if (filtro.desde) q = q.gte('fecha', filtro.desde)
       if (filtro.hasta) q = q.lte('fecha', filtro.hasta)
+      if (filtro.cambio !== undefined) q = q.gte('cambio', filtro.cambio)
       return q.order('fecha', { ascending: true }).order('creado_en', { ascending: true }).order('id').range(a, b)
     })
     return filas.map(aMovCaja)
@@ -1152,13 +1191,14 @@ export class SupabaseRepo implements Repo {
     return aCierre(data as Fila)
   }
 
-  async listarCierresCaja(filtro: { cajaPrefijo?: string; desde?: string; hasta?: string } = {}): Promise<CierreCaja[]> {
+  async listarCierresCaja(filtro: { cajaPrefijo?: string; desde?: string; hasta?: string; cambio?: number } = {}): Promise<CierreCaja[]> {
     await this.exigirSesion()
     const filas = await todas((a, b) => {
       let q = this.cliente.from('cierres_caja').select('*')
       if (filtro.cajaPrefijo) q = q.eq('caja_prefijo', filtro.cajaPrefijo)
       if (filtro.desde) q = q.gte('fecha', filtro.desde)
       if (filtro.hasta) q = q.lte('fecha', filtro.hasta)
+      if (filtro.cambio !== undefined) q = q.gte('cambio', filtro.cambio)
       return q.order('fecha', { ascending: true }).order('caja_prefijo').order('id').range(a, b)
     })
     return filas.map(aCierre)
@@ -1187,12 +1227,13 @@ export class SupabaseRepo implements Repo {
     return aTraslado(data as Fila)
   }
 
-  async listarTraslados(filtro: { bodega?: string; estado?: Traslado['estado'] } = {}): Promise<Traslado[]> {
+  async listarTraslados(filtro: { bodega?: string; estado?: Traslado['estado']; cambio?: number } = {}): Promise<Traslado[]> {
     await this.exigirSesion()
     const filas = await todas((a, b) => {
       let q = this.cliente.from('traslados').select('*')
       if (filtro.bodega) q = q.or(`origen.eq.${filtro.bodega},destino.eq.${filtro.bodega}`)
       if (filtro.estado) q = q.eq('estado', filtro.estado)
+      if (filtro.cambio !== undefined) q = q.gte('cambio', filtro.cambio)
       return q.order('fecha', { ascending: true }).order('creado_en', { ascending: true }).order('id').range(a, b)
     })
     return filas.map(aTraslado)
@@ -1218,22 +1259,24 @@ export class SupabaseRepo implements Repo {
     return aConteo(data as Fila)
   }
 
-  async listarConteos(filtro: { bodega?: string } = {}): Promise<ConteoFisico[]> {
+  async listarConteos(filtro: { bodega?: string; cambio?: number } = {}): Promise<ConteoFisico[]> {
     await this.exigirSesion()
     const filas = await todas((a, b) => {
       let q = this.cliente.from('conteos').select('*')
       if (filtro.bodega) q = q.eq('bodega', filtro.bodega)
+      if (filtro.cambio !== undefined) q = q.gte('cambio', filtro.cambio)
       return q.order('fecha', { ascending: true }).order('creado_en', { ascending: true }).order('id').range(a, b)
     })
     return filas.map(aConteo)
   }
 
-  async listarMovimientosProducto(filtro: { bodega?: string; sku?: Sku } = {}): Promise<MovimientoProducto[]> {
+  async listarMovimientosProducto(filtro: { bodega?: string; sku?: Sku; cambio?: number } = {}): Promise<MovimientoProducto[]> {
     await this.exigirSesion()
     const filas = await todas((a, b) => {
       let q = this.cliente.from('movimientos_producto').select('*')
       if (filtro.bodega) q = q.eq('bodega', filtro.bodega)
       if (filtro.sku) q = q.eq('sku', filtro.sku.trim().toUpperCase())
+      if (filtro.cambio !== undefined) q = q.gte('cambio', filtro.cambio)
       return q.order('creado_en', { ascending: true }).order('id').range(a, b)
     })
     return filas.map(aMovProducto)
@@ -1254,6 +1297,28 @@ export class SupabaseRepo implements Repo {
 
   async sincronizar(): Promise<EstadoSync> {
     return this.estadoSync()
+  }
+
+  // ---------- Bajar solo lo que cambió (0007) ----------
+
+  async cambiosDesde(desde?: number): Promise<CambiosNube> {
+    await this.exigirSesion()
+    const { data: sesion } = await this.cliente.auth.getSession()
+    const { data, error } = await this.cliente.rpc('cambios_desde', { p_desde: desde ?? null })
+    if (error) throw errorRepo(error)
+    const r = data as { hasta: number; rol: string | null; tablas: string[]; borrados: { tabla: string; id: string }[] }
+    const borrados = r.borrados.flatMap((b) => (LISTA_DE_TABLA[b.tabla] ? [{ lista: LISTA_DE_TABLA[b.tabla], id: b.id }] : []))
+    return {
+      hasta: r.hasta,
+      quien: `${this.url}|${sesion.session?.user.id ?? ''}|${r.rol ?? ''}`,
+      listas: r.tablas.flatMap((t) => LISTA_DE_TABLA[t] ?? []),
+      maestros: r.tablas.some((t) => !LISTA_DE_TABLA[t]) || r.borrados.some((b) => !LISTA_DE_TABLA[b.tabla]),
+      borrados,
+    }
+  }
+
+  listarCambios(lista: ListaSync, desde?: number): Promise<unknown[]> {
+    return this[lista]({ cambio: desde, ...(lista === 'listarOrdenesCorte' ? { incluirAnuladas: true } : {}) })
   }
 
   // ---------- Tiempo real ----------

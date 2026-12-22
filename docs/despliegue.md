@@ -34,7 +34,7 @@ Se usan dos servicios gratuitos:
 
 ## Paso 2. Crear las tablas y cargar los datos (SQL Editor)
 
-En el repositorio hay 7 archivos que se pegan **en este orden**, uno por uno:
+En el repositorio hay 8 archivos que se pegan **en este orden**, uno por uno:
 
 | Orden | Archivo | Qué hace |
 |---|---|---|
@@ -44,14 +44,15 @@ En el repositorio hay 7 archivos que se pegan **en este orden**, uno por uno:
 | 4 | `supabase/migrations/0004_inventario.sql` | Quita las bases (Índigo/Negro/APT) y agrega insumos, ficha técnica, rollos de tela, kardex y códigos de barras |
 | 5 | `supabase/migrations/0005_arreglos.sql` | Calidad con **arreglo** y **baja**: guarda la revisión y crea sola la remisión de arreglo al tercero que dañó las prendas |
 | 6 | `supabase/migrations/0006_punto_venta.sql` | **Punto de venta**: cajas, clientes y crédito, ventas que se guardan sin internet, abonos, base/gastos/cierre de caja, traslados y conteo físico |
-| 7 | `supabase/seed.sql` | Los datos reales: satélites, tintorería, referencias con ficha técnica, tonos, telas, insumos, las cajas (M1, M2, BD) y los 1056 códigos de barras del catálogo |
+| 7 | `supabase/migrations/0007_sincronizar.sql` | Para que cada celular baje **solo lo que cambió** y no todo el historial en cada venta |
+| 8 | `supabase/seed.sql` | Los datos reales: satélites, tintorería, referencias con ficha técnica, tonos, telas, insumos, las cajas (M1, M2, BD) y los 1056 códigos de barras del catálogo |
 
-> **¿Ya tenía la base funcionando con los archivos 1 a 3?** No borre nada: corra el **4**, el **5**, el **6** y el
-> **7**. Vea más abajo "Actualizar a la versión 2 (sin bases, con inventario)".
+> **¿Ya tenía la base funcionando con los archivos 1 a 3?** No borre nada: corra el **4**, el **5**, el **6**, el
+> **7** y el **8**. Vea más abajo "Actualizar a la versión 2 (sin bases, con inventario)".
 >
-> **¿Ya tenía la base con los archivos 1 a 4?** Corra el **5**, el **6** y el **7**. Vea "Actualizar a la versión 3".
+> **¿Ya tenía la base con los archivos 1 a 4?** Corra el **5**, el **6**, el **7** y el **8**. Vea "Actualizar a la versión 3".
 >
-> **¿Ya tenía la base con los archivos 1 a 5?** Corra el **6** (`0006_punto_venta.sql`) y otra vez el **7**
+> **¿Ya tenía la base con los archivos 1 a 5?** Corra el **6**, el **7** y otra vez el **8**
 > (`seed.sql`, para las cajas). Vea más abajo "Actualizar a la versión 4 (punto de venta)".
 
 Para cada archivo:
@@ -166,7 +167,8 @@ Si la base ya tiene los archivos 1 a 5, haga esto **una vez**:
 1. **Antes**, saque una copia (ver "Copias de seguridad" al final), sobre todo de `perfiles` y `referencias`.
 2. Corra `supabase/migrations/0006_punto_venta.sql` en el SQL Editor (**Run**). Debe salir
    **"Success. No rows returned"**. No borra ni cambia datos: agrega tablas, una columna y funciones. Se puede
-   repetir sin daño.
+   repetir sin daño. Luego corra igual `supabase/migrations/0007_sincronizar.sql`: **sin ese archivo la app nueva no
+   carga los datos**.
 3. Corra otra vez `supabase/seed.sql` (**Run**): crea las cajas **M1** (Puesto 1), **M2** (Puesto 2) y **BD**
    (Bodega). Lo que ya existía no se toca.
 4. En Vercel haga **Redeploy** de la app.
@@ -185,6 +187,8 @@ Si la base ya tiene los archivos 1 a 5, haga esto **una vez**:
 | **Caja = celular** | Cada celular que vende es una caja con prefijo (M1, M2, BD). Las ventas se numeran M1-0001, M1-0002… en el mismo celular. Las cajas las crea el admin (Maestros → Cajas). |
 | **Vende sin internet** | Si no hay señal la venta se guarda en el celular y sube sola cuando vuelve la señal. Si se manda dos veces, **no se duplica** (cada venta lleva un identificador único hecho en el celular). Lo que la nube rechace (por ejemplo, un crédito que se pasó del cupo) **no se pierde**: queda en el celular marcado para revisar. |
 | **La app abre sin internet** | La primera vez que se abre con señal queda guardada en el celular. Sin señal trabaja con el último catálogo, precios, clientes y stock que bajó. Órdenes, envíos, calidad y demás cosas de producción **sí necesitan internet**. |
+| **Gasta pocos datos** | La primera vez el celular baja todo el historial (hágalo con wifi). De ahí en adelante baja solo lo que cambió. Una vez al mes vuelve a bajar todo, por seguridad. |
+| **Devolución sin recibo** | Entra a precio por mayor. Solo el admin le pone otro valor. |
 | **Crédito** | Solo a clientes que el **admin** autorizó, con cupo y plazo. Si dos cajas le fían al mismo cliente al mismo tiempo, la base las pone en fila: la segunda ve la deuda de la primera y no deja pasarse del cupo. |
 | **Anular una venta** | Solo el admin. La venta no se borra: queda anulada con el motivo. |
 | **Cierre de caja** | Uno por caja y por día. |
@@ -328,7 +332,7 @@ sin nube (guarda los datos solo en ese navegador).
 Pruebas del SQL en un Postgres local (sin Supabase): `bash supabase/pruebas/correr.sh` (como un usuario que
 pueda crear bases, p. ej. `postgres`). Hace dos cosas:
 
-1. Base `df_migracion`: crea el esquema viejo (0001–0003), le mete datos **con bases**, corre 0004, 0005 y 0006 (dos veces
+1. Base `df_migracion`: crea el esquema viejo (0001–0003), le mete datos **con bases**, corre 0004 a 0007 (dos veces
    cada una) y la semilla, y revisa que todo quedó convertido (curva por talla, tela usada sumada, líneas sin base,
    colores).
 2. Base `df_prueba`: esquema 0001–0004 + semilla, y comprueba consecutivos, reasignación, prefijos, roles, rollos,
@@ -337,11 +341,12 @@ pueda crear bases, p. ej. `postgres`). Hace dos cosas:
    remisiones con números seguidos, si algo falla no queda nada, recibo de arreglo y permisos por rol.
    Luego corre 0006 y prueba el punto de venta (`pruebas_punto_venta.sql`): ventas que no se duplican al reenviarlas,
    pagos = total, crédito dentro del cupo, anulación solo admin, abonos, base única, cierre único, traslados y
-   doble recepción, conteos, permisos por rol y usuarios nuevos sin permisos.
+   doble recepción, conteos, permisos por rol y usuarios nuevos sin permisos. Y luego 0007
+   (`pruebas_sincronizar.sql`): qué cambió, qué se borró y que los costos sigan ocultos.
 3. Concurrencia: que dos personas a la vez no saquen el mismo código de orden, de rollo, de barras ni número de
    remisión (una revisión con arreglos mientras otro registra una remisión); que dos cajas que le fían al mismo
    cliente al tiempo no se pasen del cupo; que dos celulares no reciban el mismo traslado; y que la misma venta
-   enviada dos veces a la vez quede una sola.
+   enviada dos veces a la vez quede una sola; y que un cambio que termina tarde no se pierda al sincronizar.
 
 ---
 

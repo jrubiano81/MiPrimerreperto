@@ -137,3 +137,28 @@ export class RepoError extends Error {
     this.errores = errores
   }
 }
+
+/** Listas que el celular mantiene al día bajando solo lo que cambió (data/offline.ts). */
+export type ListaSync =
+  | 'listarOrdenesCorte' | 'listarRemisiones' | 'listarInspecciones' | 'listarIngresos' | 'listarRollos'
+  | 'listarMovimientosMaterial' | 'listarCodigosBarras' | 'listarClientes' | 'listarVentas' | 'listarAbonos'
+  | 'listarMovimientosCaja' | 'listarCierresCaja' | 'listarTraslados' | 'listarConteos' | 'listarMovimientosProducto'
+
+export interface CambiosNube {
+  /** Marca para preguntar la próxima vez. */
+  hasta: number
+  /** Base, usuario y rol: si cambia, la copia del celular ya no sirve. */
+  quien: string
+  /** Listas con filas nuevas o modificadas. */
+  listas: ListaSync[]
+  /** ¿Cambió algún maestro? (se bajan todos juntos: son pocos). */
+  maestros: boolean
+  borrados: { lista: ListaSync; id: string }[]
+}
+
+/** Repo de la nube: además de lo de siempre, sabe decir qué cambió desde una marca. */
+export interface RepoNube extends Repo {
+  cambiosDesde(desde?: number): Promise<CambiosNube>
+  /** Filas nuevas o modificadas desde la marca (las anuladas también); sin marca, todas. */
+  listarCambios(lista: ListaSync, desde?: number): Promise<unknown[]>
+}

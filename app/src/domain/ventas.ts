@@ -194,7 +194,7 @@ const esEntero = (n: unknown): n is number => typeof n === 'number' && Number.is
  * `saldo` = cartera actual del cliente (sin esta venta) si tiene crédito.
  * `opciones.sinCambiarPrecio` (vendedora, dic 2026: "sin rebaja, el precio solo lo cambia el admin"): lo que lleva va
  * exactamente al precio de lista y no puede marcar el precio por mayor a mano; una devolución no puede ir por encima
- * del precio de lista.
+ * del precio de lista y, sin la venta original, tampoco por encima del precio por mayor.
  * `opciones.origen` (la venta original de un cambio o devolución) y `opciones.ventas` (las demás, para saber qué ya
  * devolvió): no se devuelve lo que no llevó, ni dos veces, ni por más de lo que pagó (`revisarDevolucion`).
  */
@@ -250,6 +250,10 @@ export function validarVenta(
     lineas.forEach((l, i) => {
       if (num(l.cantidad) < 0 && l.precio > l.precioLista) {
         err(`lineas.${i}`, `La devolución de ${l.sku} no puede pasar de ${pesos(l.precioLista)}.`)
+      }
+      const ref = maestros.referencias.find((r) => r.cod === l.referenciaCod)
+      if (num(l.cantidad) < 0 && !v.ventaOrigenId && ref && l.precio > precioLista(ref, l.calidad, 'MAYOR')) {
+        err(`lineas.${i}`, `Sin la venta original, ${l.sku} se recibe a precio por mayor (${pesos(precioLista(ref, l.calidad, 'MAYOR'))}): solo un administrador lo cambia.`)
       }
     })
   }

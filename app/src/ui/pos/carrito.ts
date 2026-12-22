@@ -81,7 +81,7 @@ export function ajustar(c: Carrito, m: Maestros): Carrito {
 }
 
 /**
- * Agrega una prenda. `signo` −1 = la devuelve (con el precio que pagó si se sabe; si no, el de lista de ahora).
+ * Agrega una prenda. `signo` −1 = la devuelve: con lo que pagó si se sabe; sin la venta original, a precio por mayor.
  */
 export function agregar(c: Carrito, p: Prenda, m: Maestros, signo: 1 | -1 = 1, precioPagado?: number): Carrito {
   const k = claveItem({ sku: p.sku, cantidad: signo })
@@ -89,7 +89,7 @@ export function agregar(c: Carrito, p: Prenda, m: Maestros, signo: 1 | -1 = 1, p
   let items: ItemCarrito[]
   if (ya) items = c.items.map((i) => (i === ya ? { ...i, cantidad: i.cantidad + signo } : i))
   else {
-    const lista = signo < 0 && precioPagado !== undefined ? precioPagado : listaDe(p, c.tipo, m)
+    const lista = signo > 0 ? listaDe(p, c.tipo, m) : (precioPagado ?? listaDe(p, 'MAYOR', m))
     const nuevo: ItemCarrito = {
       sku: p.sku, referenciaCod: p.referenciaCod, talla: p.talla, tono: p.tono, calidad: p.calidad,
       cantidad: signo, precioLista: lista, precio: lista,

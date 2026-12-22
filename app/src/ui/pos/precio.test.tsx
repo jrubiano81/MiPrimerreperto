@@ -17,10 +17,10 @@ const pintar = (puede: boolean) => render(
 )
 
 describe('precio en el carrito', () => {
-  it('vendedora: lo que lleva tiene precio fijo; la devolución se puede ajustar al precio que pagó', () => {
+  it('vendedora: lo que lleva tiene precio fijo; también lo que devuelve sin recibo', () => {
     pintar(false)
     expect(screen.getByLabelText(/^Precio .*10/).tagName).toBe('DIV')
-    expect(screen.getByLabelText(/^Precio .*12/).tagName).toBe('INPUT')
+    expect(screen.getByLabelText(/^Precio .*12/).tagName).toBe('DIV')
   })
   it('administrador: puede cambiar el precio', () => {
     pintar(true)
