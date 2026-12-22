@@ -10,6 +10,17 @@ export interface PagoEdit {
 
 export const sumaPagos = (p: PagoEdit[]) => p.reduce((a, x) => a + (x.valor || 0), 0)
 
+/** Con qué arranca la pantalla de cobro: todo en efectivo; una devolución de quien debe se descuenta primero de la cuenta. */
+export function pagosIniciales(total: number, debe: number): PagoEdit[] {
+  const abs = Math.abs(total)
+  if (!abs) return []
+  const cuenta = total < 0 ? Math.min(abs, Math.max(0, debe)) : 0
+  const p: PagoEdit[] = []
+  if (cuenta > 0) p.push({ medio: 'CREDITO', valor: cuenta, referencia: '' })
+  if (abs - cuenta > 0) p.push({ medio: 'EFECTIVO', valor: abs - cuenta, referencia: '' })
+  return p
+}
+
 /** Lo que falta por cubrir (en positivo). Negativo = se pasó. */
 export const faltaPorPagar = (total: number, p: PagoEdit[]) => Math.abs(total) - sumaPagos(p)
 

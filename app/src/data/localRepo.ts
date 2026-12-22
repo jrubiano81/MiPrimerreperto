@@ -823,7 +823,8 @@ export class LocalRepo implements Repo {
     }
     const cliente = v.clienteId ? e.clientes.find((x) => x.id === v.clienteId) : undefined
     if (v.clienteId && !cliente) throw err('clienteId', 'El cliente de la venta no existe.')
-    lanzarSiHay(soloErrores(validarVenta(v, e.maestros, cliente, this.saldoDe(e, cliente))))
+    const origen = v.ventaOrigenId ? e.ventas.find((x) => x.id === v.ventaOrigenId) : undefined
+    lanzarSiHay(soloErrores(validarVenta(v, e.maestros, cliente, this.saldoDe(e, cliente), { origen, ventas: e.ventas })))
     const venta: Venta = { ...structuredClone(v), sincronizadoEn: ahora() }
     e.ventas.push(venta)
     this.escribir(e)

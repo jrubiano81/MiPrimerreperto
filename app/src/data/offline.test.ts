@@ -3,7 +3,7 @@ import type {
   AbonoCartera, Cliente, ConteoFisico, LineaSku, Maestros, MovimientoProducto, NuevaVenta, NuevoAbono, NuevoConteo,
   NuevoTraslado, Traslado, Venta,
 } from '../domain/types'
-import { AlmacenMemoria, ErrorSinSenal, esErrorDeRed, MENSAJE_SOLO_EN_LINEA, RepoConCola } from './offline'
+import { AlmacenMemoria, conRespaldo, ErrorSinSenal, esErrorDeRed, MENSAJE_SOLO_EN_LINEA, RepoConCola } from './offline'
 import { RepoError, type Repo } from './repo'
 
 // ---------------------------------------------------------------- Repo falso (la "nube")
@@ -138,7 +138,6 @@ function armar(nube = new Nube(), almacen = new AlmacenMemoria()) {
   let red = true
   const repo = new RepoConCola(repoFalso(nube), {
     almacen, enLinea: () => red, intervaloMs: 0, escucharEventos: false, precargarAlIniciar: false, esperaMs: 0,
-    hoy: () => '2026-12-12',
   })
   abiertos.push(repo)
   return { repo, nube, almacen, conSenal: (s: boolean) => { red = s; nube.caida = !s } }
@@ -146,6 +145,59 @@ function armar(nube = new Nube(), almacen = new AlmacenMemoria()) {
 afterEach(() => { abiertos.splice(0).forEach((r) => r.detener()) })
 
 // ---------------------------------------------------------------- Pruebas
+
+describe('no perder ventas', () => {
+  it('con la app abierta en dos partes del mismo celular, ninguna borra lo que encoló la otra', async () => {
+    const almacen = new AlmacenMemoria()
+    const nube = new Nube()
+    const a = armar(nube, almacen)
+    const b = armar(nube, almacen)
+    a.conSenal(false)
+    b.conSenal(false)
+    await Promise.all([a.repo.estadoSync(), b.repo.listarVentas(), a.repo.listarVentas()]) // las dos ya leyeron la cola vacía
+    await a.repo.registrarVenta(venta(1))
+    await b.repo.registrarVenta(venta(2))
+    const c = armar(nube, almacen)
+    expect((await c.repo.listarVentas()).map((v) => v.codigo).sort()).toEqual(['M1-0001', 'M1-0002'])
+    c.conSenal(true)
+    await c.repo.sincronizar()
+    await a.repo.sincronizar()
+    expect([...nube.ventas.values()].map((v) => v.codigo).sort()).toEqual(['M1-0001', 'M1-0002'])
+  })
+
+  it('si el celular se llena un momento, la cola va al respaldo y se encuentra al volver a abrir', async () => {
+    const principal = new AlmacenMemoria()
+    const respaldo = new AlmacenMemoria()
+    let lleno = false
+    const flojo = {
+      leer: (k: string) => principal.leer(k), borrar: (k: string) => principal.borrar(k),
+      guardar: async (k: string, v: string) => { if (lleno) throw new Error('QuotaExceededError'); await principal.guardar(k, v) },
+    }
+    const al = conRespaldo(flojo, respaldo)
+    await al.guardar('cola', 'vieja')
+    lleno = true
+    await al.guardar('cola', 'nueva')
+    expect(await conRespaldo(flojo, respaldo).leer('cola')).toBe('nueva')
+    lleno = false
+    await al.guardar('cola', 'última')
+    expect(respaldo.datos.size).toBe(0)
+    expect(await al.leer('cola')).toBe('última')
+  })
+
+  it('si la nube pide volver a entrar, la venta queda en cola sin marcarse como rechazada', async () => {
+    const { repo, nube, conSenal } = armar()
+    conSenal(false)
+    await repo.registrarVenta(venta(1))
+    conSenal(true)
+    const normal = repo.interno.registrarVenta
+    repo.interno.registrarVenta = async () => { throw new RepoError([{ campo: 'sesion', mensaje: 'Inicie sesión' }]) }
+    expect(await repo.sincronizar()).toMatchObject({ pendientes: 1 })
+    expect(repo.estadoSync().error).toBeUndefined()
+    repo.interno.registrarVenta = normal
+    await repo.sincronizar()
+    expect(nube.ventas.size).toBe(1)
+  })
+})
 
 describe('esErrorDeRed', () => {
   it('reconoce fetch caído y ErrorSinSenal, no los rechazos de la nube', () => {
@@ -331,14 +383,14 @@ describe('RepoConCola: lecturas con copia', () => {
     expect(await repo.listarClientes()).toEqual([])
   })
 
-  it('guarda solo las ventas de los últimos 60 días', async () => {
+  it('sin señal conserva TODAS las ventas (el stock y la cartera salen del historial completo)', async () => {
     const { repo, nube, conSenal } = armar()
-    const vieja = venta(1, { fecha: '2026-09-01' })
+    const vieja = venta(1, { fecha: '2026-03-01' })
     nube.ventas.set(vieja.id, { ...vieja, sincronizadoEn: 'x' })
     await repo.registrarVenta(venta(2))
     await repo.listarVentas()
     conSenal(false)
-    expect((await repo.listarVentas()).map((v) => v.codigo)).toEqual(['M1-0002'])
+    expect((await repo.listarVentas()).map((v) => v.codigo).sort()).toEqual(['M1-0001', 'M1-0002'])
   })
 
   it('los traslados, recibos y conteos en cola se ven en el stock (movimientos de producto)', async () => {

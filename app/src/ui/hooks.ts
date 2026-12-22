@@ -1,5 +1,5 @@
-import { useCallback, useEffect, useState } from 'react'
-import { getRepo, type Repo } from '../data'
+import { useCallback, useEffect, useRef, useState } from 'react'
+import { getRepo, RepoError, type Repo } from '../data'
 import type {
   AbonoCartera, CierreCaja, Cliente, CodigoBarras, ConteoFisico, IngresoBodega, InspeccionCalidad, Maestros,
   MovimientoCaja, MovimientoMaterial, MovimientoProducto, OrdenCorte, Remision, RolloTela, Traslado, Venta,
@@ -31,7 +31,8 @@ export interface Datos {
 export function useDatos(): { datos: Datos | null; error: string | null; recargar: () => void } {
   const [datos, setDatos] = useState<Datos | null>(null)
   const [error, setError] = useState<string | null>(null)
-  const cargar = useCallback(async () => {
+  const hayDatos = useRef(false)
+  const traer = useCallback(async () => {
     try {
       const repo = await getRepo()
       const [maestros, ordenes, remisiones, inspecciones, ingresos, rollos, movimientos, codigos,
@@ -57,11 +58,28 @@ export function useDatos(): { datos: Datos | null; error: string | null; recarga
         repo, maestros, ordenes, remisiones, inspecciones, ingresos, rollos, movimientos, codigos,
         clientes, ventas, abonos, movimientosCaja, cierres, traslados, conteos, movProducto,
       })
+      hayDatos.current = true
       setError(null)
     } catch (e) {
-      setError(e instanceof Error ? e.message : String(e))
+      // La sesión se acabó de verdad (no es falta de señal): se vuelve a la pantalla de entrar.
+      if (e instanceof RepoError && e.errores.some((x) => x.campo === 'sesion')) sesionCambio()
+      // Si ya había datos en pantalla se dejan: una recarga que falla no puede tumbar la venta que se está haciendo.
+      if (!hayDatos.current) setError(e instanceof Error ? e.message : String(e))
     }
   }, [])
+  // Una carga a la vez: si llegan avisos mientras carga, se hace UNA más al terminar. Así no se cruzan respuestas viejas
+  // con nuevas ni se baja todo varias veces seguidas con datos del celular.
+  const turno = useRef({ cargando: false, otra: false })
+  const cargar = useCallback(async () => {
+    const t = turno.current
+    if (t.cargando) { t.otra = true; return }
+    t.cargando = true
+    do {
+      t.otra = false
+      await traer()
+    } while (t.otra)
+    t.cargando = false
+  }, [traer])
   useEffect(() => {
     let off: (() => void) | undefined
     void cargar()
@@ -117,6 +135,7 @@ export async function repoNube(): Promise<ConSesion | null> {
 }
 
 const CLAVE_SESION = 'df-sesion'
+const ESPERA_SESION_MS = 6000
 const oyentesSesion = new Set<() => void>()
 /** Avisa a todas las pantallas que la sesión cambió (entrar / salir). */
 export function sesionCambio() { oyentesSesion.forEach((f) => f()) }
@@ -129,17 +148,20 @@ async function leerSesion(): Promise<Sesion> {
   }
   let usuario: Sesion['usuario'] = null
   try {
-    usuario = await nube.usuarioActual()
+    if (!navigator.onLine) throw new Error('Sin señal')
+    usuario = await Promise.race([
+      nube.usuarioActual(),
+      new Promise<never>((_, mal) => { setTimeout(() => mal(new Error('Sin respuesta')), ESPERA_SESION_MS) }),
+    ])
   } catch {
-    usuario = null
+    // Sin señal (o señal muy mala) no se puede renovar la sesión ni leer el rol: se sigue con quien ya había entrado en
+    // este celular, para que la caja pueda vender. La nube igual revisa el permiso cuando suba cada venta.
+    usuario = JSON.parse(localStorage.getItem(CLAVE_SESION) ?? 'null') as Sesion['usuario']
   }
-  // Sin señal el perfil no se puede leer: se usa el rol guardado la última vez para ESE usuario (la nube igual revisa).
-  const guardado = JSON.parse(localStorage.getItem(CLAVE_SESION) ?? 'null') as Sesion['usuario']
-  if (usuario && !usuario.rol && guardado?.id === usuario.id && guardado.rol) usuario = { ...usuario, rol: guardado.rol }
   if (usuario?.rol) {
     localStorage.setItem(CLAVE_SESION, JSON.stringify(usuario))
     if (usuario.nombre) localStorage.setItem('df-usuario', usuario.nombre)
-  }
+  } else localStorage.removeItem(CLAVE_SESION) // salió, o el administrador le quitó el permiso
   return { modo: 'nube', cargando: false, usuario, esAdmin: usuario?.rol === 'admin' }
 }
 
@@ -149,7 +171,9 @@ export function useSesion(): Sesion & { recargar: () => void } {
   useEffect(() => {
     cargar()
     oyentesSesion.add(cargar)
-    return () => { oyentesSesion.delete(cargar) }
+    // Si arrancó sin señal, al volver se confirma el rol con la nube.
+    window.addEventListener('online', cargar)
+    return () => { oyentesSesion.delete(cargar); window.removeEventListener('online', cargar) }
   }, [cargar])
   return { ...s, recargar: cargar }
 }

@@ -108,6 +108,64 @@ export function reglaPrecioMayor(lineas: Pick<LineaVenta, 'referenciaCod' | 'tal
   }
 }
 
+/**
+ * Cambio de una venta por mayor: si la venta original fue a precio por mayor y se lleva la misma cantidad o menos de lo
+ * que devuelve, lo que se lleva también va por mayor (cambiar una talla no lo pasa a precio detal).
+ */
+export function cambioPorMayor(lineas: Pick<LineaVenta, 'cantidad'>[], origen?: Pick<Venta, 'tipoPrecio'>): boolean {
+  if (origen?.tipoPrecio !== 'MAYOR') return false
+  let lleva = 0
+  let devuelve = 0
+  for (const l of lineas ?? []) {
+    if (num(l.cantidad) > 0) lleva += num(l.cantidad)
+    else devuelve -= num(l.cantidad)
+  }
+  return lleva > 0 && lleva <= devuelve
+}
+
+/** Lo que todavía se puede devolver de una venta por SKU: lo que llevó − lo que ya devolvió en otras ventas vigentes. */
+export function porDevolver(origen: Venta, ventas: Venta[], sinContar?: string): Map<Sku, { cantidad: number; precio: number }> {
+  const m = new Map<Sku, { cantidad: number; precio: number }>()
+  for (const l of origen.lineas) {
+    if (l.cantidad <= 0) continue
+    const f = m.get(l.sku)
+    m.set(l.sku, { cantidad: (f?.cantidad ?? 0) + l.cantidad, precio: Math.max(f?.precio ?? 0, l.precio) })
+  }
+  for (const v of ventas) {
+    if (v.ventaOrigenId !== origen.id || v.anulada || v.id === sinContar) continue
+    for (const l of v.lineas) {
+      const f = m.get(l.sku)
+      if (f && l.cantidad < 0) f.cantidad += l.cantidad
+    }
+  }
+  return m
+}
+
+/** Revisa lo devuelto contra la venta original: que la haya llevado, que no devuelva de más y a lo que pagó. */
+export function revisarDevolucion(lineas: LineaVenta[], origen: Venta, ventas: Venta[], sinContar?: string): string[] {
+  const dev = (lineas ?? []).filter((l) => l.cantidad < 0)
+  if (!dev.length) return []
+  if (origen.anulada) return [`La venta ${origen.codigo} está anulada: no se le puede devolver.`]
+  const quedan = porDevolver(origen, ventas, sinContar)
+  const pedidas = new Map<Sku, number>()
+  const errores: string[] = []
+  for (const l of dev) {
+    pedidas.set(l.sku, (pedidas.get(l.sku) ?? 0) - l.cantidad)
+    const q = quedan.get(l.sku)
+    if (q && l.precio > q.precio) errores.push(`${l.sku} se devuelve máximo a lo que pagó: ${pesos(q.precio)}.`)
+  }
+  for (const [sku, n] of pedidas) {
+    const q = quedan.get(sku)
+    if (!q) errores.push(`${sku} no venía en la venta ${origen.codigo}.`)
+    else if (n > q.cantidad) {
+      errores.push(q.cantidad > 0
+        ? `De ${sku} solo se pueden devolver ${q.cantidad} de la venta ${origen.codigo}.`
+        : `${sku} de la venta ${origen.codigo} ya se devolvió.`)
+    }
+  }
+  return errores
+}
+
 /** Σ cantidad × precio (con signo). */
 export function totalVenta(lineas: Pick<LineaVenta, 'cantidad' | 'precio'>[]): number {
   return (lineas ?? []).reduce((t, l) => t + num(l.cantidad) * num(l.precio), 0)
@@ -135,11 +193,14 @@ const esEntero = (n: unknown): n is number => typeof n === 'number' && Number.is
  * - `tipoPrecio` MAYOR sin cumplir la regla solo con `mayorManual`.
  * `saldo` = cartera actual del cliente (sin esta venta) si tiene crédito.
  * `opciones.sinCambiarPrecio` (vendedora, dic 2026: "sin rebaja, el precio solo lo cambia el admin"): lo que lleva va
- * exactamente al precio de lista y no puede marcar el precio por mayor a mano. Las devoluciones no se revisan (van al
- * precio que pagó el cliente).
+ * exactamente al precio de lista y no puede marcar el precio por mayor a mano; una devolución no puede ir por encima
+ * del precio de lista.
+ * `opciones.origen` (la venta original de un cambio o devolución) y `opciones.ventas` (las demás, para saber qué ya
+ * devolvió): no se devuelve lo que no llevó, ni dos veces, ni por más de lo que pagó (`revisarDevolucion`).
  */
 export function validarVenta(
-  v: NuevaVenta, maestros: Maestros, cliente?: Cliente, saldo?: SaldoCliente, opciones?: { sinCambiarPrecio?: boolean },
+  v: NuevaVenta, maestros: Maestros, cliente?: Cliente, saldo?: SaldoCliente,
+  opciones?: { sinCambiarPrecio?: boolean; origen?: Venta; ventas?: Venta[] },
 ): ErrorValidacion[] {
   const errores: ErrorValidacion[] = []
   const err = (campo: string, mensaje: string) => { errores.push({ campo, mensaje }) }
@@ -185,6 +246,16 @@ export function validarVenta(
       err(campo, `El precio de ${l.sku} debe ser el de lista (${pesos(l.precioLista)}): solo un administrador lo cambia.`)
     }
   })
+  if (opciones?.sinCambiarPrecio) {
+    lineas.forEach((l, i) => {
+      if (num(l.cantidad) < 0 && l.precio > l.precioLista) {
+        err(`lineas.${i}`, `La devolución de ${l.sku} no puede pasar de ${pesos(l.precioLista)}.`)
+      }
+    })
+  }
+  if (opciones?.origen) {
+    for (const mensaje of revisarDevolucion(lineas, opciones.origen, opciones.ventas ?? [], v.id)) err('lineas', mensaje)
+  }
   if (opciones?.sinCambiarPrecio && v.mayorManual) {
     err('tipoPrecio', 'Solo un administrador puede cobrar al por mayor una venta que no llega a 5 prendas o a una curva.')
   }
@@ -193,7 +264,7 @@ export function validarVenta(
   if (v.tipoPrecio !== 'MAYOR' && v.tipoPrecio !== 'DETAL') err('tipoPrecio', 'Escoge si la venta va a precio por mayor o al detal.')
   if (v.tipoPrecio === 'MAYOR' && !v.mayorManual) {
     const regla = reglaPrecioMayor(lineas, maestros)
-    if (!regla.mayor) {
+    if (!regla.mayor && !cambioPorMayor(lineas, opciones?.origen)) {
       err('tipoPrecio', `Esta venta no llega a precio por mayor (${regla.motivo.toLowerCase()}). Si el administrador lo autorizó, márcalo a mano.`)
     }
   }

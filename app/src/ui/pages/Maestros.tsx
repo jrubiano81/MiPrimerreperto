@@ -2,7 +2,7 @@ import { useMemo, useState } from 'react'
 import { Link } from 'react-router-dom'
 import type { Repo } from '../../data/repo'
 import { BODEGAS, type TipoTercero } from '../../domain/types'
-import { useDatos, type Datos } from '../hooks'
+import { useDatos, useSesion, type Datos } from '../hooks'
 import { metros, money, NOMBRE_PROCESO, NOMBRE_TIPO_INSUMO, num } from '../format'
 import { FormCaja, FormInsumo, FormTela, FormTercero, FormTono } from '../cortes/FormulariosMaestros'
 import { infoTelas, stockPorId } from '../cortes/materiales'
@@ -238,6 +238,7 @@ function ListaInsumos({ datos, edicion, setEdicion, cerrar }: PropsLista) {
 // ---------------------------------------------------------------- Cajas del punto de venta
 
 function ListaCajas({ datos, edicion, setEdicion, cerrar }: PropsLista) {
+  const { esAdmin } = useSesion()
   const cajas = datos.maestros.cajas ?? []
   const nombreSitio = (id: string) => BODEGAS.find((b) => b.id === id)?.nombre ?? id
   return (
@@ -245,7 +246,7 @@ function ListaCajas({ datos, edicion, setEdicion, cerrar }: PropsLista) {
       <p className="muted" style={{ marginTop: 0 }}>
         Cada celular que vende es una caja. El prefijo va en el número de las ventas (M1-0001).
       </p>
-      {edicion === '' ? <FormCaja datos={datos} onListo={cerrar} /> : (
+      {!esAdmin ? <p className="muted">Solo el administrador crea o cambia cajas.</p> : edicion === '' ? <FormCaja datos={datos} onListo={cerrar} /> : (
         <BotonNuevo texto="Nueva caja" onClick={() => setEdicion('')} />
       )}
       <div className="panel">
@@ -267,7 +268,7 @@ function ListaCajas({ datos, edicion, setEdicion, cerrar }: PropsLista) {
                   {ventas.length ? ` · ${num(ventas.length)} ventas · última ${c.prefijo}-${String(ultima).padStart(4, '0')}` : ' · sin ventas'}
                 </div>
               </div>
-              <button type="button" className="btn" onClick={() => setEdicion(c.prefijo)}>Editar</button>
+              {esAdmin && <button type="button" className="btn" onClick={() => setEdicion(c.prefijo)}>Editar</button>}
             </div>
           )
         })}

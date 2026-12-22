@@ -96,7 +96,7 @@ ETIQUETAS para la TSC          → impresión directa (driver) o archivo TSPL (.
 - **Precio**: por defecto detal; pasa solo a mayor cuando la venta llega a 5 prendas o trae una curva completa de una
   referencia (una de cada talla). El vendedor puede marcar mayor a mano (queda anotado) y rebajar un precio (queda la
   rebaja en el cuadre).
-- **Cambios y devoluciones** en la misma pantalla de vender: lo que devuelve va en negativo; si viene buena vuelve al
+- **Cambios y devoluciones** (no se devuelve dos veces ni por más de lo que pagó; el cambio de una venta por mayor sigue por mayor) en la misma pantalla de vender: lo que devuelve va en negativo; si viene buena vuelve al
   stock, si viene con defecto no, y se anota el lote (WA001) para saber qué satélite la hizo.
 - **Crédito**: solo clientes que un administrador autoriza, con cupo y plazo. Los abonos pagan primero la deuda más
   vieja. La pantalla de clientes muestra quién debe, cuánto está vencido y cuántos días.

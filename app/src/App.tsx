@@ -32,9 +32,17 @@ import { useSesion } from './ui/hooks'
  */
 const p = (f: () => Promise<{ default: React.ComponentType }>) => lazy(f)
 const paginas = import.meta.glob('./ui/pages/*.tsx')
+// Cada pantalla se crea UNA vez: si se creara en cada dibujo, al cambiar la sesión se perdería lo escrito (el carrito).
+const creadas = new Map<string, React.ComponentType>()
 const pagina = (nombre: string, titulo: string) => {
+  const ya = creadas.get(nombre)
+  if (ya) {
+    const Ya = ya
+    return <Ya />
+  }
   const f = paginas[`./ui/pages/${nombre}.tsx`] as undefined | (() => Promise<{ default: React.ComponentType }>)
   const C = f ? p(f) : () => <Pendiente titulo={titulo} />
+  creadas.set(nombre, C)
   return <C />
 }
 

@@ -3,7 +3,7 @@ import { Link } from 'react-router-dom'
 import { linkWhatsapp, reciboTexto } from '../../domain/ventas'
 import { BODEGAS, type Cliente, type Venta } from '../../domain/types'
 import { fecha as fechaLarga, hoy, money, nombreBodega, NOMBRE_MEDIO_PAGO } from '../format'
-import { useCajaLocal, useDatos, useUsuario, type Datos } from '../hooks'
+import { useCajaLocal, useDatos, useSesion, useUsuario, type Datos } from '../hooks'
 import { nombrePrenda } from '../pos/carrito'
 import { Confirmar, Pagina } from '../pos/comun'
 import { hora, intentar, nPrendas, prendas, saldoDe, textoError } from '../pos/util'
@@ -84,6 +84,7 @@ function FilaVenta({ v, datos, abierta, onClick }: { v: Venta; datos: Datos; abi
 
 function DetalleVenta({ v, datos }: { v: Venta; datos: Datos }) {
   const [usuario] = useUsuario()
+  const { esAdmin } = useSesion()
   const [anulando, setAnulando] = useState(false)
   const [motivo, setMotivo] = useState('')
   const [confirmar, setConfirmar] = useState(false)
@@ -159,7 +160,7 @@ function DetalleVenta({ v, datos }: { v: Venta; datos: Datos }) {
           <Link className={`btn ${s.big}`} to={`/vender?cambio=${v.id}`}
             style={{ display: 'flex', alignItems: 'center', justifyContent: 'center', textDecoration: 'none' }}>Cambio o devolución</Link>
         )}
-        {!v.anulada && !anulando && <button type="button" className="btn danger" onClick={() => setAnulando(true)}>Anular venta</button>}
+        {esAdmin && !v.anulada && !anulando && <button type="button" className="btn danger" onClick={() => setAnulando(true)}>Anular venta</button>}
       </div>
       {anulando && (
         <div className={s.admin}>

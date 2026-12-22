@@ -2,7 +2,7 @@
  * Carrito de la caja (sin React): agrupa por SKU, aplica la regla del precio por mayor y recalcula precios de lista.
  * Lo que devuelve el cliente va en líneas aparte con cantidad negativa.
  */
-import { precioLista, reglaPrecioMayor } from '../../domain/ventas'
+import { cambioPorMayor, precioLista, reglaPrecioMayor } from '../../domain/ventas'
 import type { LineaSku, LineaVenta, Maestros, Referencia, Venta } from '../../domain/types'
 
 export type Prenda = Omit<LineaSku, 'cantidad'>
@@ -23,6 +23,8 @@ export interface Carrito {
   mayorManual: boolean
   /** Precio que se está aplicando a lo que lleva. */
   tipo: 'MAYOR' | 'DETAL'
+  /** Es un cambio de una venta que fue por mayor: lo que se lleva (hasta lo que devuelve) sigue por mayor. */
+  origenMayor?: boolean
   /** Aviso del último cambio (ej. se quitaron las rebajas al pasar a mayor). */
   aviso?: string
 }
@@ -46,13 +48,24 @@ export function regla(items: ItemCarrito[], m: Maestros): { mayor: boolean; moti
   return reglaPrecioMayor(lleva, m)
 }
 
+export const esCambioMayor = (c: Carrito): boolean => !!c.origenMayor && cambioPorMayor(c.items, { tipoPrecio: 'MAYOR' })
+
+/** Amarra el carrito a la venta original: lo devuelto va a lo que pagó y, si fue por mayor, el cambio también. */
+export function conOrigen(c: Carrito, v: Venta | undefined, m: Maestros): Carrito {
+  const items = c.items.map((i) => {
+    const pago = i.cantidad < 0 ? precioPagadoEn(v, i.sku) : undefined
+    return pago === undefined ? i : { ...i, precioLista: pago, precio: pago }
+  })
+  return ajustar({ ...c, items, origenMayor: v?.tipoPrecio === 'MAYOR', aviso: undefined }, m)
+}
+
 /**
  * Deja el carrito coherente: decide MAYOR/DETAL (regla o manual) y, si cambió, pone los precios de lista nuevos a
  * lo que lleva. Las rebajas manuales se pierden con aviso. Las devoluciones conservan su precio.
  */
 export function ajustar(c: Carrito, m: Maestros): Carrito {
   const r = regla(c.items, m)
-  const tipo: Carrito['tipo'] = r.mayor || c.mayorManual ? 'MAYOR' : 'DETAL'
+  const tipo: Carrito['tipo'] = r.mayor || c.mayorManual || esCambioMayor(c) ? 'MAYOR' : 'DETAL'
   if (tipo === c.tipo) return c
   let habiaRebajas = false
   const items = c.items.map((i) => {

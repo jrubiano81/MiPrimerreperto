@@ -443,12 +443,21 @@ const ES_UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/
 const bloquean = (errores: Errores): Errores => errores.filter((e) => !e.campo.startsWith('aviso'))
 const enLineaNavegador = (): boolean => typeof navigator === 'undefined' || navigator.onLine !== false
 
+/**
+ * PGRST000–003: PostgREST sin conexión a la base; PGRST301/303: token vencido (se renueva solo); 08/53/57: conexión,
+ * sin recursos o consulta cortada; 40001/40P01: dos celulares chocaron.
+ */
+const CODIGOS_PASAJEROS = /^(PGRST00[0-3]|PGRST30[13]|08\w{3}|53\w{3}|57\w{3}|40001|40P01)$/
+
 /** Convierte un error de Supabase/Postgres en RepoError con mensaje entendible. */
 function errorRepo(e: PostgrestError | Error | null | undefined, campo = 'general'): RepoError {
   const pe = e as Partial<PostgrestError> | null | undefined
   const msg = pe?.message ?? 'Error desconocido'
   // Sin señal: fetch falló antes de llegar a la base (PostgREST lo devuelve sin código).
   if (!pe?.code && esErrorDeRed(e)) return new ErrorSinSenal()
+  // El servidor está caído, lleno o la sesión se venció a mitad de camino: es pasajero, no un rechazo. Con esto la caja
+  // deja la venta en cola y la vuelve a mandar sola. Los errores de la base siempre traen código.
+  if (!pe?.code || CODIGOS_PASAJEROS.test(pe.code)) return new ErrorSinSenal('El servidor no respondió bien. Intente otra vez en un momento.')
   switch (pe?.code) {
     case 'P0001': // RAISE EXCEPTION de nuestras funciones: mensaje en español y campo en el "hint"
       return new RepoError([{ campo: pe.hint || campo, mensaje: msg }])
@@ -503,19 +512,33 @@ export class SupabaseRepo implements Repo {
 
   async iniciarSesion(email: string, clave: string): Promise<void> {
     const { error } = await this.cliente.auth.signInWithPassword({ email: email.trim(), password: clave })
-    if (error) throw new RepoError([{ campo: 'usuario', mensaje: 'Correo o clave incorrectos.' }])
+    if (!error) return
+    if (esErrorDeRed(error)) throw new ErrorSinSenal()
+    if (error.code === 'invalid_credentials') throw new RepoError([{ campo: 'usuario', mensaje: 'Correo o clave incorrectos.' }])
+    if (error.code === 'email_not_confirmed') {
+      throw new RepoError([{ campo: 'usuario', mensaje: 'Falta confirmar ese correo: el administrador lo confirma en Supabase → Authentication → Users.' }])
+    }
+    throw new RepoError([{ campo: 'usuario', mensaje: `No se pudo entrar: ${error.message}` }])
   }
 
   async cerrarSesion(): Promise<void> {
-    await this.cliente.auth.signOut()
+    // Solo este celular: si dos cajas usan el mismo usuario, salir en una no saca a la otra.
+    await this.cliente.auth.signOut({ scope: 'local' })
   }
 
-  /** Usuario con sesión y su rol (null si no ha iniciado sesión). */
+  /**
+   * Usuario con sesión y su rol (null si no ha iniciado sesión; rol null si no tiene permiso). Si no hay señal para
+   * renovar la sesión o leer el rol, lanza ErrorSinSenal: NO es lo mismo que "no ha entrado".
+   */
   async usuarioActual(): Promise<{ id: string; email: string; nombre: string; rol: string | null } | null> {
-    const { data } = await this.cliente.auth.getSession()
+    const { data, error: errSesion } = await this.cliente.auth.getSession()
     const u = data.session?.user
-    if (!u) return null
-    const { data: perfil } = await this.cliente.from('perfiles').select('nombre,rol,activo').eq('usuario_id', u.id).maybeSingle()
+    if (!u) {
+      if ((errSesion && esErrorDeRed(errSesion)) || (errSesion && !enLineaNavegador())) throw new ErrorSinSenal()
+      return null
+    }
+    const { data: perfil, error } = await this.cliente.from('perfiles').select('nombre,rol,activo').eq('usuario_id', u.id).maybeSingle()
+    if (error) throw errorRepo(error)
     return {
       id: u.id,
       email: u.email ?? '',
@@ -529,7 +552,7 @@ export class SupabaseRepo implements Repo {
     if (!data.session) {
       // Sin señal el token vencido no se puede renovar: eso no es "no ha iniciado sesión".
       if ((error && esErrorDeRed(error)) || !enLineaNavegador()) throw new ErrorSinSenal()
-      throw new RepoError([{ campo: 'usuario', mensaje: 'Inicie sesión para ver y guardar datos.' }])
+      throw new RepoError([{ campo: 'sesion', mensaje: 'Inicie sesión para ver y guardar datos.' }])
     }
   }
 
@@ -1032,7 +1055,15 @@ export class SupabaseRepo implements Repo {
         saldo = saldosCartera([cliente], ventas, abonos, v.fecha).find((s) => s.clienteId === cliente!.id)
       }
     }
-    exigir(bloquean(validarVenta(v, maestros, cliente, saldo)))
+    let origen: Venta | undefined
+    let ventas: Venta[] = []
+    if (v.ventaOrigenId) {
+      origen = (await this.porId('ventas', v.ventaOrigenId, aVenta)) ?? undefined
+      const { data: otras, error: e2 } = await this.cliente.from('ventas').select('*').eq('venta_origen_id', v.ventaOrigenId)
+      if (e2) throw errorRepo(e2)
+      ventas = ((otras ?? []) as Fila[]).map(aVenta)
+    }
+    exigir(bloquean(validarVenta(v, maestros, cliente, saldo, { origen, ventas })))
     const { data, error } = await this.cliente.rpc('registrar_venta', { p: v })
     if (error) throw errorRepo(error)
     return aVenta(data as Fila)

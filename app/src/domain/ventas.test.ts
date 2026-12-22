@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest'
 import {
-  linkWhatsapp, masVendidos, parseSku, pesos, precioLista, reciboTexto, reglaPrecioMayor, siguienteCodigoTraslado,
+  linkWhatsapp, masVendidos, parseSku, pesos, precioLista, reciboTexto, reglaPrecioMayor, revisarDevolucion, siguienteCodigoTraslado,
   siguienteCodigoVenta, totalVenta, validarVenta, ventasPorDia,
 } from './ventas'
 import { saldosCartera } from './cartera'
@@ -177,6 +177,31 @@ describe('validarVenta', () => {
     expect(v.pagos).toEqual([{ medio: 'EFECTIVO', valor: -104990 }])
     expect(validarVenta(v, m)).toEqual([])
     expect(validarVenta({ ...v, pagos: pagos(['EFECTIVO', -100000]) }, m)[0].mensaje).toBe('Faltan $4.990 por devolverle al cliente.')
+  })
+
+  describe('contra la venta original', () => {
+    const origen = { ...crearVenta({ lineas: [lineaVenta('PT-SK-10-NG', 3, 'MAYOR'), lineaVenta('PT-SK-12-NG', 2, 'MAYOR')], tipoPrecio: 'MAYOR' }), id: 'ori' }
+    const dev = (n: number, precio = 42000, sku = 'PT-SK-10-NG') => ({ ...lineaVenta(sku, -n, 'MAYOR'), precio, precioLista: precio, reingresa: true })
+    const errs = (lineas: Parameters<typeof crearVenta>[0], ventas: Parameters<typeof revisarDevolucion>[2] = []) =>
+      validarVenta(crearVenta({ ventaOrigenId: 'ori', ...lineas }), m, undefined, undefined, { sinCambiarPrecio: true, origen, ventas }).map((e) => e.mensaje).join(' ')
+
+    it('no deja devolver de más, ni dos veces, ni lo que no llevó, ni por más de lo que pagó', () => {
+      expect(errs({ lineas: [dev(3)] })).toBe('')
+      expect(errs({ lineas: [dev(4)] })).toMatch(/solo se pueden devolver 3/)
+      const antes = { ...crearVenta({ lineas: [dev(3)] }), id: 'd1', ventaOrigenId: 'ori' }
+      expect(errs({ lineas: [dev(1)] }, [antes])).toMatch(/ya se devolvió/)
+      expect(errs({ lineas: [dev(1)] }, [{ ...antes, anulada: { fecha: 'x', motivo: 'x', por: 'x' } }])).toBe('')
+      expect(errs({ lineas: [dev(1, 42000, 'PT-SK-14-NG')] })).toMatch(/no venía en la venta/)
+      expect(errs({ lineas: [dev(1, 104990)] })).toMatch(/máximo a lo que pagó: \$42\.000/)
+      expect(revisarDevolucion([dev(1)], { ...origen, anulada: { fecha: 'x', motivo: 'x', por: 'x' } }, [])[0]).toMatch(/anulada/)
+    })
+
+    it('cambiar una talla de una venta por mayor sigue a precio por mayor, sin permiso del admin', () => {
+      const cambio = { tipoPrecio: 'MAYOR' as const, lineas: [dev(1), lineaVenta('PT-SK-12-NG', 1, 'MAYOR')] }
+      expect(errs(cambio)).toBe('')
+      expect(errs({ ...cambio, lineas: [dev(1), lineaVenta('PT-SK-12-NG', 2, 'MAYOR')] })).toMatch(/no llega a precio por mayor/)
+      expect(validarVenta(crearVenta(cambio), m).map((e) => e.campo)).toContain('tipoPrecio') // sin la venta original no se sabe
+    })
   })
 
   it('devolución sin decir si reingresa → error', () => {

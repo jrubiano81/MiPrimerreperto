@@ -136,6 +136,19 @@ insert into v6 select 5, registrar_venta(pg_temp.venta('a0000000-0000-4000-8000-
 select pg_temp.igual((select format('%s %s', (fila).total, (fila).venta_origen_id) from v6 where n = 5),
   '-100000 a0000000-0000-4000-8000-000000000001', 'devolución con total negativo');
 
+-- Contra la venta original (llevó 2 y ya devolvió 1): ni de más, ni lo que no llevó, ni por más de lo que pagó.
+create function pg_temp.dev(p_sku text, p_n int, p_precio int) returns jsonb language sql as $$
+  select pg_temp.venta('a0000000-0000-4000-8000-000000000098', 98, jsonb_build_array(jsonb_build_object('medio', 'EFECTIVO', 'valor', -p_n * p_precio)),
+    null, 'M1', 'MADRUGON-1', jsonb_build_array(jsonb_build_object('sku', p_sku, 'referenciaCod', 'SK', 'talla', split_part(p_sku, '-', 3), 'tono', 'NG',
+    'calidad', 'PRIMERA', 'cantidad', -p_n, 'precioLista', p_precio, 'precio', p_precio, 'reingresa', true)))
+    || '{"ventaOrigenId":"a0000000-0000-4000-8000-000000000001"}'
+$$;
+select pg_temp.debe_fallar($$select registrar_venta(pg_temp.dev('PT-SK-10-NG', 2, 100000))$$, 'solo se pueden devolver 1 de la venta M1-0001');
+select pg_temp.debe_fallar($$select registrar_venta(pg_temp.dev('PT-SK-12-NG', 1, 100000))$$, 'no venía en la venta M1-0001');
+select pg_temp.debe_fallar($$select registrar_venta(pg_temp.dev('PT-SK-10-NG', 1, 120000))$$, 'máximo a lo que pagó');
+select pg_temp.debe_fallar($$select registrar_venta(jsonb_set(pg_temp.dev('PT-SK-10-NG', 1, 100000) - 'ventaOrigenId', '{lineas,0,precioLista}', '90000'))$$,
+  'la devolución no puede pasar de $90.000');
+
 -- Anular: solo admin.
 select pg_temp.debe_fallar($$select anular_venta('a0000000-0000-4000-8000-000000000002', 'error', 'Andrea')$$, 'no tiene permiso');
 select pg_temp.debe_fallar($$update ventas set total = 0$$, 'permission denied');

@@ -3,7 +3,7 @@ import { normalizarTelefono, saldosCartera } from '../../domain/cartera'
 import { linkWhatsapp } from '../../domain/ventas'
 import type { AbonoCartera, Cliente, MedioPago, SaldoCliente } from '../../domain/types'
 import { fecha as fechaLarga, hoy, money, NOMBRE_MEDIO_PAGO, nuevoId } from '../format'
-import { useCajaLocal, useDatos, useUsuario, type Datos } from '../hooks'
+import { useCajaLocal, useDatos, useSesion, useUsuario, type Datos } from '../hooks'
 import { CampoPlata, Confirmar, Pagina, Pestanas } from '../pos/comun'
 import { recordatorioTexto } from '../pos/textos'
 import { buscarClientes, intentar, prendas, telefonoBonito, textoError } from '../pos/util'
@@ -121,6 +121,7 @@ function FormCliente(props: { datos: Datos; cliente?: Cliente; onListo: (c: Clie
   const [ciudad, setCiudad] = useState(c0?.ciudad ?? '')
   const [notas, setNotas] = useState(c0?.notas ?? '')
   const [activo, setActivo] = useState(c0?.activo ?? true)
+  const { esAdmin } = useSesion()
   const [conCredito, setConCredito] = useState(!!c0?.credito)
   const [cupo, setCupo] = useState(c0?.credito?.cupo ?? 0)
   const [plazo, setPlazo] = useState(String(c0?.credito?.plazoDias ?? 15))
@@ -164,7 +165,7 @@ function FormCliente(props: { datos: Datos; cliente?: Cliente; onListo: (c: Clie
       </div>
       <label>Notas<input value={notas} onChange={(e) => setNotas(e.target.value)} /></label>
       {c0 && <label className={s.check}><input type="checkbox" checked={activo} onChange={(e) => setActivo(e.target.checked)} /> Activo</label>}
-      <div className={s.admin}>
+      {esAdmin && <div className={s.admin}>
         <b>Crédito · Solo administrador</b>
         <label className={s.check}><input type="checkbox" checked={conCredito} onChange={(e) => setConCredito(e.target.checked)} /> Se le puede fiar</label>
         {conCredito && (
@@ -173,7 +174,7 @@ function FormCliente(props: { datos: Datos; cliente?: Cliente; onListo: (c: Clie
             <label>Plazo (días)<input value={plazo} inputMode="numeric" onChange={(e) => setPlazo(e.target.value.replace(/\D/g, ''))} /></label>
           </div>
         )}
-      </div>
+      </div>}
       {err && <p className="err">{err}</p>}
       <div className={s.fila}>
         <button type="button" className={`btn primary ${s.big}`} disabled={!nombre.trim() || guardando} onClick={() => void guardar()}>

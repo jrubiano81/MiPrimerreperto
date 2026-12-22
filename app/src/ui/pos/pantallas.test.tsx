@@ -89,15 +89,15 @@ describe('vender', () => {
     await screen.findByText('Lo que devuelve')
     fireEvent.click(screen.getByRole('button', { name: /Escaneo lo que SE LLEVA/ }))
     await escanear(codigoDe.get('PT-SK-12-NG')!)
-    await waitFor(() => expect(screen.getByLabelText('Total').textContent).toMatch(/62\.990/))
-    fireEvent.click(screen.getByRole('button', { name: 'Cobrar' }))
-    await screen.findByText('Total a cobrar')
-    fireEvent.click(screen.getByRole('button', { name: /^Cobrar/ }))
-    fireEvent.click(await screen.findByRole('button', { name: 'SÍ, COBRAR' }))
+    // La venta fue por mayor: cambiar la talla no lo pasa a precio detal, así que no paga diferencia.
+    await waitFor(() => expect(screen.getByLabelText('Total').textContent).toMatch(/^\$\s*0$/))
+    fireEvent.click(screen.getByRole('button', { name: 'Terminar' }))
+    fireEvent.click(await screen.findByRole('button', { name: /^Guardar cambio/ }))
+    fireEvent.click(await screen.findByRole('button', { name: 'SÍ, GUARDAR' }))
     await screen.findByText('Venta guardada')
     const cambio = (await repo.listarVentas()).find((x) => x.ventaOrigenId === v.id)!
     expect(cambio.lineas.map((l) => [l.sku, l.cantidad, l.precio, l.reingresa])).toEqual([
-      ['PT-SK-12-NG', 1, 104990, undefined],
+      ['PT-SK-12-NG', 1, 42000, undefined],
       ['PT-SK-10-NG', -1, 42000, true],
     ])
   })

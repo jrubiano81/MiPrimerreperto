@@ -2,7 +2,7 @@ import { useState } from 'react'
 import type { Cliente, MedioPago, PagoVenta, SaldoCliente } from '../../domain/types'
 import { money, NOMBRE_MEDIO_PAGO } from '../format'
 import { CampoPlata, Confirmar } from './comun'
-import { billetesSugeridos, faltaPorPagar, pagosVenta, puedeFiar, sumaPagos, vueltas, type PagoEdit } from './pagos'
+import { billetesSugeridos, faltaPorPagar, pagosIniciales, pagosVenta, puedeFiar, sumaPagos, vueltas, type PagoEdit } from './pagos'
 import s from './pos.module.css'
 
 const MEDIOS: MedioPago[] = ['EFECTIVO', 'NEQUI', 'DAVIPLATA', 'LLAVE', 'CREDITO']
@@ -25,18 +25,24 @@ export function Cobro(props: {
   const { total } = props
   const devolucion = total < 0
   const abs = Math.abs(total)
-  const [pagos, setPagos] = useState<PagoEdit[]>(() => (abs > 0 ? [{ medio: 'EFECTIVO', valor: abs, referencia: '' }] : []))
+  // Devolución de un cliente que debe: primero se le descuenta de la cuenta y solo lo que sobre se le da en plata.
+  const debe = Math.max(0, props.saldo?.debe ?? 0)
+  const [pagos, setPagos] = useState<PagoEdit[]>(() => pagosIniciales(total, debe))
   const [recibido, setRecibido] = useState(0)
   const [confirmar, setConfirmar] = useState(false)
 
   const falta = faltaPorPagar(total, pagos)
   const credito = pagos.find((p) => p.medio === 'CREDITO')?.valor ?? 0
   const fiar = puedeFiar(props.cliente, props.saldo, Math.max(credito, 1))
-  const fiarEsta = credito > 0 ? puedeFiar(props.cliente, props.saldo, credito) : { ok: true, motivo: '' }
+  const fiarEsta = credito <= 0 ? { ok: true, motivo: '' }
+    : devolucion ? { ok: credito <= debe, motivo: `Solo debe ${money(debe)}: lo demás se le devuelve en plata.` }
+    : puedeFiar(props.cliente, props.saldo, credito)
   const efectivo = pagos.find((p) => p.medio === 'EFECTIVO')?.valor ?? 0
   const vuelto = vueltas(recibido, pagos)
   const recibidoCorto = !devolucion && efectivo > 0 && recibido > 0 && recibido < efectivo
   const listo = falta === 0 && fiarEsta.ok && !recibidoCorto
+
+  const nombreMedio = (m: MedioPago) => (devolucion && m === 'CREDITO' ? 'Descontar de lo que debe' : NOMBRE_MEDIO_PAGO[m])
 
   const tocarMedio = (m: MedioPago) => {
     const ya = pagos.find((p) => p.medio === m)
@@ -63,12 +69,12 @@ export function Cobro(props: {
       {abs > 0 && (
         <>
           <div className={s.medios} role="group" aria-label="Medio de pago">
-            {MEDIOS.filter((m) => !(devolucion && m === 'CREDITO')).map((m) => {
-              const sinCredito = m === 'CREDITO' && !fiar.ok && !pagos.some((p) => p.medio === 'CREDITO')
+            {MEDIOS.filter((m) => !(devolucion && m === 'CREDITO' && debe <= 0)).map((m) => {
+              const sinCredito = m === 'CREDITO' && !devolucion && !fiar.ok && !pagos.some((p) => p.medio === 'CREDITO')
               return (
                 <button key={m} type="button" className={s.medio} aria-pressed={pagos.some((p) => p.medio === m)}
                   disabled={sinCredito} onClick={() => tocarMedio(m)}>
-                  {NOMBRE_MEDIO_PAGO[m]}
+                  {nombreMedio(m)}
                 </button>
               )
             })}
@@ -79,7 +85,7 @@ export function Cobro(props: {
           {pagos.map((p) => (
             <div key={p.medio} className={s.pago}>
               <div className={s.filaEntre}>
-                <b style={{ fontSize: 18 }}>{NOMBRE_MEDIO_PAGO[p.medio]}</b>
+                <b style={{ fontSize: 18 }}>{nombreMedio(p.medio)}</b>
                 <div className={s.fila}>
                   {falta > 0 && <button type="button" className="btn" onClick={() => cambiar(p.medio, { valor: p.valor + falta })}>+ lo que falta</button>}
                   <button type="button" className="btn" aria-label={`Quitar ${NOMBRE_MEDIO_PAGO[p.medio]}`} onClick={() => tocarMedio(p.medio)}>✕</button>
@@ -130,7 +136,7 @@ export function Cobro(props: {
           texto={texto}
           detalle={
             <div className={s.peq} style={{ fontSize: 16 }}>
-              {pagos.filter((p) => p.valor > 0).map((p) => <div key={p.medio}>{NOMBRE_MEDIO_PAGO[p.medio]}: <b>{money(p.valor)}</b></div>)}
+              {pagos.filter((p) => p.valor > 0).map((p) => <div key={p.medio}>{nombreMedio(p.medio)}: <b>{money(p.valor)}</b></div>)}
               {vuelto > 0 && <div>Vueltas: <b>{money(vuelto)}</b></div>}
               {props.error && <p className="err">{props.error}</p>}
             </div>

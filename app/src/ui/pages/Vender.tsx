@@ -1,12 +1,12 @@
 import { useMemo, useRef, useState } from 'react'
 import { Link, useSearchParams } from 'react-router-dom'
-import { linkWhatsapp, parseSku, reciboTexto, siguienteCodigoVenta } from '../../domain/ventas'
+import { linkWhatsapp, parseSku, porDevolver, reciboTexto, revisarDevolucion, siguienteCodigoVenta } from '../../domain/ventas'
 import type { Caja, Cliente, NuevaVenta, PagoVenta, Venta } from '../../domain/types'
 import { hoy, money, nombreBodega, nuevoId } from '../format'
 import { contadorCaja, useCajaLocal, useDatos, useSesion, useUsuario, type Datos } from '../hooks'
 import { BuscarManual } from '../pos/BuscarManual'
 import {
-  agregar, cambiarCantidad, carritoVacio, cuenta, editar, lineasVenta, nombrePrenda, precioPagadoEn, quitar, regla,
+  agregar, cambiarCantidad, carritoVacio, conOrigen, cuenta, editar, esCambioMayor, lineasVenta, nombrePrenda, precioPagadoEn, quitar, regla,
   segundasSinPrecio, setMayorManual, total as totalCarrito, type Carrito, type Prenda,
 } from '../pos/carrito'
 import { CarritoLista } from '../pos/CarritoLista'
@@ -47,7 +47,7 @@ function PantallaVender({ datos, caja, usuario }: { datos: Datos; caja: Caja; us
   const cambioId = params.get('cambio') ?? undefined
   const ventaOrigenParam = cambioId ? datos.ventas.find((v) => v.id === cambioId) : undefined
 
-  const [carrito, setCarrito] = useState<Carrito>(carritoVacio)
+  const [carrito, setCarrito] = useState<Carrito>(() => conOrigen(carritoVacio(), ventaOrigenParam, maestros))
   const [paso, setPaso] = useState<Paso>('CARRITO')
   const [devolviendo, setDevolviendo] = useState(!!cambioId)
   const [origenId, setOrigenId] = useState<string | undefined>(cambioId)
@@ -75,6 +75,11 @@ function PantallaVender({ datos, caja, usuario }: { datos: Datos; caja: Caja; us
   const [r, errRegla] = intentar(() => regla(items, maestros), { mayor: false, motivo: '', faltan: 0 })
   const sinPrecio2da = segundasSinPrecio(items, maestros)
   const enCambio = devolviendo || !!origen || items.some((i) => i.cantidad < 0)
+
+  const quedan = origen ? porDevolver(origen, datos.ventas) : undefined
+  const errDevolucion = origen ? revisarDevolucion(lineasVenta(items), origen, datos.ventas) : []
+  const porCambio = esCambioMayor(carrito)
+  const cajaCerrada = datos.cierres.some((x) => x.cajaPrefijo === caja.prefijo && x.fecha === hoy())
 
   const cambiarCarrito = (f: (c: Carrito) => Carrito) => {
     try { setCarrito(f(carrito)) } catch (e) { setMsg({ ok: false, texto: textoError(e) }) }
@@ -128,7 +133,7 @@ function PantallaVender({ datos, caja, usuario }: { datos: Datos; caja: Caja; us
         tipoPrecio: carrito.tipo, lineas: lineasVenta(items), pagos, total, vendedor: usuario,
         creadoEn: new Date().toISOString(),
       }
-      if (carrito.tipo === 'MAYOR' && !r.mayor) v.mayorManual = true
+      if (carrito.tipo === 'MAYOR' && !r.mayor && !porCambio) v.mayorManual = true
       if (clienteId) v.clienteId = clienteId
       if (efectivoRecibido) v.efectivoRecibido = efectivoRecibido
       if (origen) v.ventaOrigenId = origen.id
@@ -158,7 +163,7 @@ function PantallaVender({ datos, caja, usuario }: { datos: Datos; caja: Caja; us
   }
 
   const textoPrecio = carrito.tipo === 'MAYOR'
-    ? r.mayor ? `Precio por mayor: ${r.motivo}` : 'Precio por mayor (marcado a mano)'
+    ? r.mayor ? `Precio por mayor: ${r.motivo}` : porCambio ? 'Precio por mayor: es cambio de una venta por mayor' : 'Precio por mayor (marcado a mano)'
     : `Detal · ${r.motivo ? r.motivo[0].toLowerCase() + r.motivo.slice(1) : `faltan ${r.faltan} prendas para precio por mayor`}`
 
   return (
@@ -167,6 +172,10 @@ function PantallaVender({ datos, caja, usuario }: { datos: Datos; caja: Caja; us
         <h1>{enCambio ? 'Cambio o devolución' : 'Vender'}</h1>
         <span className="chip">{caja.prefijo} · {nombreBodega(caja.bodega)}</span>
       </div>
+
+      {cajaCerrada && (
+        <div className={s.aviso}>La caja {caja.prefijo} ya se cerró hoy. Si vende ahora, esta venta no queda en ese cuadre.</div>
+      )}
 
       {enCambio && (
         <div className="panel" style={{ borderColor: 'var(--bad)' }}>
@@ -178,8 +187,9 @@ function PantallaVender({ datos, caja, usuario }: { datos: Datos; caja: Caja; us
               <div className={s.peq} style={{ marginTop: 6 }}>Toque lo que devuelve (o escanéelo):</div>
               <div className={s.chips}>
                 {origen.lineas.filter((l) => l.cantidad > 0).map((l) => (
-                  <button key={l.sku} type="button" className={s.chipG} onClick={() => agregarPrenda(l, -1)}>
-                    {nombrePrenda(l, maestros)}<small>x{l.cantidad} · {money(l.precio)} c/u</small>
+                  <button key={l.sku} type="button" className={s.chipG} disabled={(quedan?.get(l.sku)?.cantidad ?? 0) <= 0} onClick={() => agregarPrenda(l, -1)}>
+                    {nombrePrenda(l, maestros)}
+                    <small>{(quedan?.get(l.sku)?.cantidad ?? 0) <= 0 ? 'ya la devolvió' : `x${quedan?.get(l.sku)?.cantidad} · ${money(l.precio)} c/u`}</small>
                   </button>
                 ))}
               </div>
@@ -192,6 +202,7 @@ function PantallaVender({ datos, caja, usuario }: { datos: Datos; caja: Caja; us
                 const v = datos.ventas.find((x) => x.codigo.toUpperCase() === codigoOrigen.trim().toUpperCase())
                 if (!v) { setMsg({ ok: false, texto: `No encontré la venta ${codigoOrigen}.` }); return }
                 setOrigenId(v.id)
+                cambiarCarrito((x) => conOrigen(x, v, maestros))
                 if (v.clienteId && !clienteId) setClienteId(v.clienteId)
               }}>Buscar</button>
             </div>
@@ -228,7 +239,7 @@ function PantallaVender({ datos, caja, usuario }: { datos: Datos; caja: Caja; us
           <div className={carrito.tipo === 'MAYOR' ? s.mayor : s.detal} role="status" aria-label="Tipo de precio">{textoPrecio}</div>
           {esAdmin && (
             <label className={s.switch}>
-              <input type="checkbox" checked={carrito.tipo === 'MAYOR'} disabled={r.mayor}
+              <input type="checkbox" checked={carrito.tipo === 'MAYOR'} disabled={r.mayor || porCambio}
                 onChange={(e) => cambiarCarrito((x) => setMayorManual(x, e.target.checked, maestros))} />
               Cobrar al por mayor (administrador)
             </label>
@@ -240,8 +251,9 @@ function PantallaVender({ datos, caja, usuario }: { datos: Datos; caja: Caja; us
       )}
 
       {items.length === 0 && <p className="muted" style={{ textAlign: 'center' }}>Escanee la primera prenda para empezar.</p>}
+      {errDevolucion.map((e) => <p key={e} className="err">{e}</p>)}
       <CarritoLista
-        items={items} maestros={maestros} stock={stock} bodega={caja.bodega} puedeCambiarPrecio={esAdmin}
+        items={items} maestros={maestros} stock={stock} bodega={caja.bodega} puedeCambiarPrecio={esAdmin} conOrigen={!!origen}
         onCantidad={(k, d) => cambiarCarrito((x) => cambiarCantidad(x, k, d, maestros))}
         onQuitar={(k) => cambiarCarrito((x) => quitar(x, k, maestros))}
         onEditar={(k, cambios) => cambiarCarrito((x) => editar(x, k, cambios))}
@@ -253,7 +265,7 @@ function PantallaVender({ datos, caja, usuario }: { datos: Datos; caja: Caja; us
             <div className={s.peq}>{nPrendas(c.lleva)}{c.devuelve ? ` · devuelve ${c.devuelve}` : ''}{c.rebajas ? ` · rebaja ${money(c.rebajas)}` : ''}</div>
             <div className={s.grande} aria-label="Total">{total < 0 ? `Devolver ${money(-total)}` : money(total)}</div>
           </div>
-          <button type="button" className={`btn ${s.big} ${s.verde}`} onClick={() => { setErrGuardar(''); setPaso('COBRO') }}>
+          <button type="button" className={`btn ${s.big} ${s.verde}`} disabled={errDevolucion.length > 0} onClick={() => { setErrGuardar(''); setPaso('COBRO') }}>
             {total < 0 ? 'Devolver' : total === 0 ? 'Terminar' : 'Cobrar'}
           </button>
         </div>

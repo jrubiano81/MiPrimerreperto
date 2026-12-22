@@ -11,8 +11,8 @@ import { RepoError, type Repo } from './repo'
  * Caja sin internet (v4). `RepoConCola` envuelve otro Repo (el de Supabase) y lo deja trabajar sin señal:
  *
  * - LECTURAS: si la nube responde, guarda una copia en el celular (IndexedDB; si no hay, localStorage) y la devuelve.
- *   Si falla por red, devuelve la última copia (filtrada aquí mismo). Las ventas guardadas se recortan a los últimos
- *   DIAS_VENTAS días para no llenar el celular.
+ *   Si falla por red, devuelve la última copia (filtrada aquí mismo). Las ventas se guardan TODAS: el stock y la
+ *   cartera se calculan con el historial completo; con solo las recientes saldrían prendas y cupos que no existen.
  * - ESCRITURAS DE LA CAJA (venta, abono, cliente, base/gasto/retiro, cierre, crear/recibir traslado, conteo): sin
  *   señal van a una COLA persistente y devuelven el documento sin `sincronizadoEn`. Las listas incluyen lo que está
  *   en cola (y los movimientos de producto que dejarán los traslados y conteos) para que el stock y el cuadre se vean
@@ -109,22 +109,37 @@ class AlmacenIndexedDB implements Almacen {
   async borrar(clave: string) { await this.tx('readwrite', (s) => s.delete(clave)) }
 }
 
-/** IndexedDB; si falla (modo privado, navegador viejo), localStorage; si tampoco, memoria. */
+/**
+ * IndexedDB; si falla (modo privado, celular lleno), localStorage; si tampoco, memoria. El respaldo es por clave: lo que
+ * no cupo en IndexedDB queda en el respaldo hasta que se pueda guardar bien, y al leer manda el respaldo (es más nuevo).
+ */
 export function almacenNavegador(nombre = 'df-erp-offline'): Almacen {
   const respaldo: Almacen = typeof localStorage !== 'undefined' ? new AlmacenLocalStorage(`${nombre}:`) : new AlmacenMemoria()
   if (typeof indexedDB === 'undefined') return respaldo
-  const idb = new AlmacenIndexedDB(nombre)
-  let usarRespaldo = false
-  const intentar = async <T>(f: (a: Almacen) => Promise<T>): Promise<T> => {
-    if (!usarRespaldo) {
-      try { return await f(idb) } catch { usarRespaldo = true }
-    }
-    return f(respaldo)
-  }
+  return conRespaldo(new AlmacenIndexedDB(nombre), respaldo)
+}
+
+/** Usa `principal`; lo que no se pueda guardar ahí va a `respaldo`, sin perder de vista ninguno de los dos. */
+export function conRespaldo(principal: Almacen, respaldo: Almacen): Almacen {
   return {
-    leer: (k) => intentar((a) => a.leer(k)),
-    guardar: (k, v) => intentar((a) => a.guardar(k, v)),
-    borrar: (k) => intentar((a) => a.borrar(k)),
+    async leer(k) {
+      const r = await respaldo.leer(k).catch(() => undefined)
+      if (r !== undefined) return r
+      try { return await principal.leer(k) } catch { return undefined }
+    },
+    async guardar(k, v) {
+      try {
+        await principal.guardar(k, v)
+      } catch {
+        await respaldo.guardar(k, v)
+        return
+      }
+      await respaldo.borrar(k).catch(() => undefined)
+    },
+    async borrar(k) {
+      await principal.borrar(k).catch(() => undefined)
+      await respaldo.borrar(k).catch(() => undefined)
+    },
   }
 }
 
@@ -156,14 +171,10 @@ export interface OpcionesCola {
   intervaloMs?: number
   /** Tiempo máximo de espera de la nube antes de tratarlo como sin señal (ms). Por defecto 12 s. */
   esperaMs?: number
-  /** Días de ventas que se guardan en el celular. Por defecto 60. */
-  diasVentas?: number
   /** Escuchar los eventos 'online' del navegador (por defecto sí, si hay window). */
   escucharEventos?: boolean
   /** Bajar todo lo que la caja necesita al arrancar (por defecto sí, si hay window). */
   precargarAlIniciar?: boolean
-  /** Fecha de hoy 'AAAA-MM-DD' (pruebas). */
-  hoy?: () => string
 }
 
 type Doc = Record<string, unknown>
@@ -216,11 +227,10 @@ const nuevoId = (): string =>
   typeof crypto !== 'undefined' && 'randomUUID' in crypto
     ? crypto.randomUUID()
     : `${Date.now().toString(36)}-${Math.random().toString(36).slice(2)}`
-const hoyColombia = (): string => {
-  // Colombia es UTC−5 todo el año (sin horario de verano).
-  return new Date(Date.now() - 5 * 3_600_000).toISOString().slice(0, 10)
-}
-const restarDias = (fecha: string, dias: number) => new Date(Date.parse(fecha) - dias * 86_400_000).toISOString().slice(0, 10)
+/** Fecha en Colombia (UTC−5 todo el año) de una hora ISO. */
+const fechaColombia = (iso: string): string => new Date(Date.parse(iso) - 5 * 3_600_000).toISOString().slice(0, 10)
+/** La nube pide volver a entrar (sesión acabada). No es culpa del documento: se queda en cola sin marcarlo rechazado. */
+const pideEntrar = (e: unknown): boolean => e instanceof RepoError && e.errores.some((x) => x.campo === 'sesion')
 
 /** Clave del documento de cada operación (para no encolar dos veces lo mismo). */
 function docId(op: OpCola, args: unknown[]): string {
@@ -251,6 +261,9 @@ function mezclar<T>(base: T[], extra: T[], id: (x: T) => string): T[] {
 
 export class RepoConCola implements Repo {
   private cola: ItemCola[] = []
+  /** Items que esta pestaña ya conoce (para no perder ni revivir los de otra pestaña abierta en el mismo celular). */
+  private readonly vistos = new Set<string>()
+  private guardado: Promise<void> = Promise.resolve()
   private ultimoSync?: string
   private redCaida = false
   private readonly listo: Promise<void>
@@ -264,14 +277,14 @@ export class RepoConCola implements Repo {
   private envio: Promise<void> = Promise.resolve()
   private temporizador?: ReturnType<typeof setInterval>
   private readonly alVolverSenal = () => { void this.enviarCola(false).then(() => this.precargar()) }
-  private readonly opciones: Required<Pick<OpcionesCola, 'esperaMs' | 'diasVentas'>> & OpcionesCola
+  private readonly opciones: Required<Pick<OpcionesCola, 'esperaMs'>> & OpcionesCola
 
   readonly interno: Repo
 
   constructor(interno: Repo, opciones: OpcionesCola = {}) {
     this.interno = interno
     const hayVentana = typeof window !== 'undefined'
-    this.opciones = { esperaMs: 12_000, diasVentas: 60, ...opciones }
+    this.opciones = { esperaMs: 12_000, ...opciones }
     this.almacen = opciones.almacen ?? almacenNavegador()
     this.listo = this.cargar()
     const cada = opciones.intervaloMs ?? 30_000
@@ -303,6 +316,7 @@ export class RepoConCola implements Repo {
     try {
       const c = await this.almacen.leer('cola')
       if (c) this.cola = JSON.parse(c) as ItemCola[]
+      for (const i of this.cola) this.vistos.add(i.id)
       this.ultimoSync = (await this.almacen.leer('ultimoSync')) ?? undefined
     } catch {
       this.cola = []
@@ -315,10 +329,27 @@ export class RepoConCola implements Repo {
     }
   }
 
-  private async persistirCola(): Promise<void> {
-    await this.almacen.guardar('cola', JSON.stringify(this.cola))
-    if (this.ultimoSync) await this.almacen.guardar('ultimoSync', this.ultimoSync)
-    this.avisar()
+  /**
+   * Guarda la cola en el celular, una vez a la vez. Si la app está abierta en dos partes (el APK y Chrome comparten lo
+   * guardado), primero recoge lo que la otra haya encolado: así ninguna le borra ventas a la otra. Mandar algo dos veces
+   * no duplica (la nube reconoce el id).
+   */
+  private persistirCola(): Promise<void> {
+    const guardar = async () => {
+      try {
+        const guardada = JSON.parse((await this.almacen.leer('cola')) ?? '[]') as ItemCola[]
+        for (const i of guardada) {
+          if (this.vistos.has(i.id)) continue
+          this.vistos.add(i.id)
+          this.cola.push(i)
+        }
+      } catch { /* copia ilegible: se reemplaza por la de esta pestaña */ }
+      await this.almacen.guardar('cola', JSON.stringify(this.cola))
+      if (this.ultimoSync) await this.almacen.guardar('ultimoSync', this.ultimoSync)
+      this.avisar()
+    }
+    this.guardado = this.guardado.then(guardar, guardar)
+    return this.guardado
   }
 
   private conRed(): void { this.redCaida = false }
@@ -393,6 +424,7 @@ export class RepoConCola implements Repo {
           await this.persistirCola()
           return
         }
+        if (pideEntrar(e)) return // al volver a entrar se manda sola
         // La nube lo rechazó: no se pierde, queda marcado, y se sigue con los demás.
         item.error = e instanceof Error ? e.message : String(e)
         this.rechazos.set(item.id, e)
@@ -454,6 +486,7 @@ export class RepoConCola implements Repo {
     const item: ItemCola = {
       id: nuevoId(), op, args: copia(args), etiqueta: etiquetaDe(op, args), creadoEn: new Date().toISOString(), intentos: 0,
     }
+    this.vistos.add(item.id)
     this.cola.push(item)
     await this.persistirCola()
     if (this.hayRed() && hayPendientes) {
@@ -514,18 +547,14 @@ export class RepoConCola implements Repo {
 
   /**
    * Junta lo que respondió la nube con lo que ya se sabía: lo que cumple el filtro se reemplaza por la respuesta
-   * (incluido quitar lo que ya no está), lo demás se conserva. Las ventas viejas se recortan.
+   * (incluido quitar lo que ya no está), lo demás se conserva.
    */
   private async recordarLista(metodo: NombreLista, filtro: Filtro, resultado: unknown[]): Promise<void> {
     const def = LISTAS[metodo]
     const actuales = (await this.leerCopia<Doc[]>(`lista:${metodo}`)) ?? []
     const nuevos = resultado as Doc[]
     const ids = new Set(nuevos.map(def.id))
-    let todos = [...actuales.filter((x) => !ids.has(def.id(x)) && !def.filtro(x, filtro)), ...nuevos]
-    if (metodo === 'listarVentas') {
-      const corte = restarDias((this.opciones.hoy ?? hoyColombia)(), this.opciones.diasVentas)
-      todos = todos.filter((v) => String(v.fecha) >= corte)
-    }
+    const todos = [...actuales.filter((x) => !ids.has(def.id(x)) && !def.filtro(x, filtro)), ...nuevos]
     await this.guardarCopia(`lista:${metodo}`, todos)
   }
 
@@ -587,16 +616,15 @@ export class RepoConCola implements Repo {
   }
 
   /**
-   * Baja todo lo que la caja necesita para trabajar sin señal: maestros, códigos de barras, clientes, ventas
-   * recientes, abonos, caja, traslados, conteos, movimientos de producto, ingresos y órdenes (para el stock).
+   * Baja todo lo que la caja necesita para trabajar sin señal: maestros, códigos de barras, clientes, ventas,
+   * abonos, caja, traslados, conteos, movimientos de producto, ingresos y órdenes (para el stock).
    * No falla: lo que no se pueda (sin permiso o sin señal) se salta.
    */
   async precargar(): Promise<void> {
     if (!this.hayRed()) return
-    const desde = restarDias((this.opciones.hoy ?? hoyColombia)(), this.opciones.diasVentas)
     await Promise.allSettled([
-      this.getMaestros(), this.listarCodigosBarras(), this.listarClientes(), this.listarVentas({ desde }),
-      this.listarAbonos(), this.listarMovimientosCaja({ desde }), this.listarCierresCaja({ desde }),
+      this.getMaestros(), this.listarCodigosBarras(), this.listarClientes(), this.listarVentas(),
+      this.listarAbonos(), this.listarMovimientosCaja(), this.listarCierresCaja(),
       this.listarTraslados(), this.listarConteos(), this.listarMovimientosProducto(), this.listarIngresos(),
       this.listarOrdenesCorte(),
     ])
@@ -811,7 +839,7 @@ export class RepoConCola implements Repo {
         const t = await this.trasladoLocal(id)
         if (!t) continue
         ;(item.args[1] as LineaSku[]).filter((l) => l.cantidad > 0).forEach((l, i) => out.push({
-          ...linea(l), id: `${id}:entrada:${i}`, fecha: item.creadoEn.slice(0, 10), tipo: 'TRASLADO_ENTRADA',
+          ...linea(l), id: `${id}:entrada:${i}`, fecha: fechaColombia(item.creadoEn), tipo: 'TRASLADO_ENTRADA',
           bodega: t.destino, cantidad: l.cantidad, trasladoId: id, registradoPor: String(item.args[2]), creadoEn: item.creadoEn,
         }))
       } else if (item.op === 'registrarConteo') {

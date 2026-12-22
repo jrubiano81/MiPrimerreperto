@@ -29,6 +29,9 @@ confección (satélites), tintorería y acabados. Todo el texto de la app en esp
     administrador; la nube lo exige. **Precio por mayor** desde 5 prendas o una curva completa de una referencia; la
     segunda tiene su propio precio. El stock de producto = ingresos + conteos/traslados − ventas + devoluciones que
     reingresan. Vender sin stock avisa, no bloquea.
+11. **Cambios y devoluciones**: con la venta original no se devuelve lo que no llevó, ni dos veces, ni por más de lo que
+    pagó. Cambiar prendas de una venta por mayor (llevando la misma cantidad o menos) sigue a precio por mayor. Si el
+    cliente debe, la devolución se descuenta primero de su cuenta. Mismas reglas en `domain/ventas.ts` y en `0006`.
 
 ## Arquitectura
 - `app/src/domain/` — reglas y cálculos PUROS (sin React, sin red). Todo probado con Vitest (`*.test.ts`).

@@ -109,6 +109,7 @@ create table if not exists public.ventas (
 );
 create index if not exists ventas_fecha_idx on public.ventas (fecha);
 create index if not exists ventas_bodega_idx on public.ventas (bodega, fecha);
+create index if not exists ventas_origen_idx on public.ventas (venta_origen_id) where venta_origen_id is not null;
 create index if not exists ventas_cliente_idx on public.ventas (cliente_id) where cliente_id is not null;
 comment on table public.ventas is
   'Ventas, cambios y devoluciones de la caja. id UUID del celular; código M1-0001. Solo se anulan (admin), nunca se borran.';
@@ -474,6 +475,8 @@ declare
   v_credito  bigint := 0;
   v_deuda    bigint;
   v_rol      text;
+  v_ori      public.ventas;
+  v_quedan   integer;
   l          record;
 begin
   v_rol := public.exigir_rol(array['admin', 'vendedor']);
@@ -531,8 +534,43 @@ begin
       raise exception '%: el precio debe ser el de lista (%). Solo un administrador lo cambia.',
         l.e ->> 'sku', public._pesos((l.e ->> 'precioLista')::bigint) using hint = 'lineas';
     end if;
+    if v_rol <> 'admin' and (l.e ->> 'cantidad')::int < 0 and (l.e ->> 'precio')::bigint > (l.e ->> 'precioLista')::bigint then
+      raise exception '%: la devolución no puede pasar de %.', l.e ->> 'sku', public._pesos((l.e ->> 'precioLista')::bigint)
+        using hint = 'lineas';
+    end if;
     v_total := v_total + (l.e ->> 'cantidad')::bigint * (l.e ->> 'precio')::bigint;
   end loop;
+
+  -- Devolución contra la venta original: no se devuelve lo que no llevó, ni dos veces, ni por más de lo que pagó.
+  -- La original se BLOQUEA para que dos cajas a la vez no reciban la misma prenda. Si todavía no ha subido (la hizo otro
+  -- celular sin señal), no se puede revisar y se deja pasar.
+  if coalesce(p ->> 'ventaOrigenId', '') <> '' then
+    select * into v_ori from public.ventas v where v.id = public._a_uuid(p ->> 'ventaOrigenId', 'ventaOrigenId') for update;
+    if found then
+      for l in select upper(trim(e ->> 'sku')) as sku, -sum((e ->> 'cantidad')::int) as n, max((e ->> 'precio')::bigint) as precio
+                 from jsonb_array_elements(p -> 'lineas') e where (e ->> 'cantidad')::int < 0 group by 1 loop
+        if v_ori.anulada is not null then
+          raise exception 'La venta % está anulada: no se le puede devolver.', v_ori.codigo using hint = 'lineas';
+        end if;
+        select sum((e ->> 'cantidad')::int) into v_quedan from jsonb_array_elements(v_ori.lineas) e
+         where upper(trim(e ->> 'sku')) = l.sku and (e ->> 'cantidad')::int > 0;
+        if v_quedan is null then
+          raise exception '% no venía en la venta %.', l.sku, v_ori.codigo using hint = 'lineas';
+        end if;
+        v_quedan := v_quedan + coalesce((
+          select sum((e ->> 'cantidad')::int) from public.ventas d, jsonb_array_elements(d.lineas) e
+           where d.venta_origen_id = v_ori.id and d.anulada is null and d.id <> v_id
+             and upper(trim(e ->> 'sku')) = l.sku and (e ->> 'cantidad')::int < 0), 0);
+        if l.n > v_quedan then
+          raise exception 'De % solo se pueden devolver % de la venta %.', l.sku, greatest(v_quedan, 0), v_ori.codigo using hint = 'lineas';
+        end if;
+        if l.precio > (select max((e ->> 'precio')::bigint) from jsonb_array_elements(v_ori.lineas) e
+                        where upper(trim(e ->> 'sku')) = l.sku and (e ->> 'cantidad')::int > 0) then
+          raise exception '% se devuelve máximo a lo que pagó en la venta %.', l.sku, v_ori.codigo using hint = 'lineas';
+        end if;
+      end loop;
+    end if;
+  end if;
   if v_rol <> 'admin' and coalesce((p ->> 'mayorManual')::boolean, false) then
     raise exception 'Solo un administrador puede cobrar al por mayor una venta que no llega a 5 prendas o a una curva.'
       using hint = 'tipoPrecio';

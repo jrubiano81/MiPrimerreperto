@@ -1,11 +1,11 @@
 import { describe, expect, it } from 'vitest'
 import { maestros } from '../../domain/fixtures'
-import type { Maestros } from '../../domain/types'
+import type { Maestros, Venta } from '../../domain/types'
 import {
-  agregar, cambiarCantidad, carritoVacio, claveItem, cuenta, editar, lineasVenta, regla, segundasSinPrecio,
+  agregar, cambiarCantidad, carritoVacio, claveItem, conOrigen, cuenta, editar, lineasVenta, regla, segundasSinPrecio,
   setMayorManual, total, type Prenda,
 } from './carrito'
-import { billetesSugeridos, faltaPorPagar, pagosVenta, puedeFiar, vueltas } from './pagos'
+import { billetesSugeridos, faltaPorPagar, pagosIniciales, pagosVenta, puedeFiar, vueltas } from './pagos'
 import { recordatorioTexto, textoDiferencia } from './textos'
 
 const m: Maestros = maestros()
@@ -47,6 +47,22 @@ describe('carrito', () => {
     for (const t of ['S', 'M', 'L', 'XL']) c = agregar(c, cf(t), m)
     expect(c.tipo).toBe('MAYOR')
     expect(regla(c.items, m).motivo).toMatch(/Curva completa/)
+  })
+
+  it('cambio de talla de una venta por mayor: queda a $0, no a precio detal', () => {
+    const origen = { tipoPrecio: 'MAYOR', lineas: [{ ...sk('10'), cantidad: 5, precioLista: 42000, precio: 42000 }] } as unknown as Venta
+    let c = conOrigen(carritoVacio(), origen, m)
+    c = agregar(c, sk('10'), m, -1, 42000)
+    c = agregar(c, sk('12'), m)
+    expect(total(c.items)).toBe(0)
+    c = agregar(c, sk('12'), m) // se lleva más de lo que devuelve: ya es una venta normal
+    expect(c.tipo).toBe('DETAL')
+  })
+
+  it('devolución de quien debe: primero se descuenta de la cuenta', () => {
+    expect(pagosVenta(pagosIniciales(-100000, 60000), -100000)).toEqual([{ medio: 'CREDITO', valor: -60000 }, { medio: 'EFECTIVO', valor: -40000 }])
+    expect(pagosVenta(pagosIniciales(-100000, 0), -100000)).toEqual([{ medio: 'EFECTIVO', valor: -100000 }])
+    expect(pagosVenta(pagosIniciales(100000, 60000), 100000)).toEqual([{ medio: 'EFECTIVO', valor: 100000 }])
   })
 
   it('mayor a mano', () => {
